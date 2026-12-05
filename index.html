@@ -81,7 +81,8 @@
   .stat-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
   .tone-pos { color: var(--emerald); }
   .tone-neg { color: var(--rose); }
-  .seal-card { display: flex; align-items: center; gap: 16px; }
+  .seal-card { display: flex; align-items: center; gap: 16px; flex: 1 1 260px; }
+  .seal-card > div:last-child { min-width: 0; }
   .assay-seal { position: relative; width: 96px; height: 96px; flex-shrink: 0; }
   .assay-ring { position: absolute; inset: 0; border-radius: 50%; }
   .assay-inner { position: absolute; inset: 6px; border-radius: 50%; background: var(--bg); border: 1px solid var(--border);
@@ -1085,6 +1086,7 @@ function renderEquityChart(data) {
     '<line x1="' + pad + '" y1="' + zeroY + '" x2="' + (width - pad) + '" y2="' + zeroY + '" stroke="#57534e" stroke-dasharray="2 2"/>' +
     '<polygon points="' + areaPoints + '" fill="url(#eqGrad)"/>' +
     '<polyline points="' + points + '" fill="none" stroke="#d4a534" stroke-width="2"/>' +
+    (data.length === 1 ? '<circle cx="' + toX(0) + '" cy="' + toY(data[0].equity) + '" r="4" fill="#d4a534"/>' : '') +
     '</svg>';
 }
 
@@ -1521,6 +1523,7 @@ function computeRRDisplay(f) {
   return sign + rr.toFixed(2) + "R";
 }
 function fUpdate(field, value) {
+  if (field === "pnl") value = value.trim().replace(",", ".");
   currentFormData[field] = value;
   if (field === "date" || field === "symbol" || field === "pnl") updateSaveButtonState();
   if (field === "date") {
