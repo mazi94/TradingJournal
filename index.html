@@ -183,6 +183,10 @@
     tbody td:last-child { width: 100%; }
     .row-actions { visibility: visible; gap: 16px; } .icon-btn { padding: 8px; }
   }
+  .chart-panel { position: fixed; top: 16px; right: 16px; bottom: 16px; z-index: 30; display: flex; flex-direction: column; gap: 10px;
+    width: max(420px, calc((100vw - 1100px) / 2 - 16px)); max-width: calc(100vw - 32px); background: var(--card); border: 1px solid var(--border-light); border-radius: 8px; padding: 12px; overflow: auto; }
+  .chart-panel img { width: 100%; border-radius: 6px; cursor: zoom-in; }
+  .chart-link { background: none; border: 1px solid var(--border-light); border-radius: 999px; color: var(--amber); cursor: pointer; font-size: 11px; padding: 3px 10px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -191,6 +195,7 @@
   <div id="filterBar"></div>
   <div id="content"></div>
 </div>
+<div id="chartPanel"></div>
 <div id="modalRoot"></div>
 
 <script>
@@ -1004,7 +1009,7 @@ function renderContent() {
   html += '<div class="card" style="padding:0;overflow:hidden">' +
     '<div class="card-title serif" style="padding:16px 16px 8px">' + t("tradeLogTitle") + ' <span style="color:var(--text-faint);font-size:11px;font-weight:normal">' + t("tradeLogHint") + '</span></div>' +
     '<div class="table-wrap"><table><thead><tr>' +
-    '<th onclick="setSortColumn(\'date\')" style="cursor:pointer">' + t("thDate") + sortArrow("date") + '</th><th>' + t("thTiming") + '</th><th onclick="setSortColumn(\'symbol\')" style="cursor:pointer">' + t("thSymbol") + sortArrow("symbol") + '</th><th>' + t("thDirection") + '</th><th>' + t("thConfluences") + '</th><th onclick="setSortColumn(\'rr\')" style="cursor:pointer">' + t("thRR") + sortArrow("rr") + '</th><th>' + t("thPsych") + '</th><th onclick="setSortColumn(\'pnl\')" style="cursor:pointer;text-align:right">' + t("thPnl") + sortArrow("pnl") + '</th><th></th>' +
+    '<th onclick="setSortColumn(\'date\')" style="cursor:pointer">' + t("thDate") + sortArrow("date") + '</th><th>' + t("thTiming") + '</th><th onclick="setSortColumn(\'symbol\')" style="cursor:pointer">' + t("thSymbol") + sortArrow("symbol") + '</th><th>' + t("thDirection") + '</th><th>' + t("thConfluences") + '</th><th onclick="setSortColumn(\'rr\')" style="cursor:pointer">' + t("thRR") + sortArrow("rr") + '</th><th>' + t("thPsych") + '</th><th onclick="setSortColumn(\'pnl\')" style="cursor:pointer;text-align:right">' + t("thPnl") + sortArrow("pnl") + '</th><th>Chart</th><th></th>' +
     '</tr></thead><tbody>' +
     getSortedForTable(filtered).map((t) => tradeRow(t)).join("") +
     '</tbody></table></div></div>';
@@ -1040,6 +1045,36 @@ function breakdownRow(s, noWinRate, maxAbs) {
     (maxAbs ? '<div style="height:3px;background:rgba(41,37,36,0.6);border-radius:2px;margin:2px 0 8px;overflow:hidden"><div style="height:100%;width:' + barWidth + '%;background:' + barColor + '"></div></div>' : "");
 }
 
+function chartImageUrl(url) {
+  const u = normalizeUrl(url);
+  const m = u.match(/tradingview\.com\/x\/([A-Za-z0-9]+)/i);
+  if (m) return "https://s3.tradingview.com/snapshots/" + m[1][0].toLowerCase() + "/" + m[1] + ".png";
+  return /\.(png|jpe?g|gif|webp)(\?|$)/i.test(u) ? u : "";
+}
+function openChart(id) {
+  const tr = trades.find((x) => x.id === id);
+  if (!tr || !tr.chartUrl) return;
+  const link = esc(normalizeUrl(tr.chartUrl)).replace(/"/g, "&quot;");
+  const img = esc(chartImageUrl(tr.chartUrl)).replace(/"/g, "&quot;");
+  document.getElementById("chartPanel").innerHTML = '<div class="chart-panel">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center"><span class="serif">' + esc(tr.symbol) + ' · ' + fmtDate(tr.date) + ' · ' + fmtMoney(tr.pnl) + '</span>' +
+    '<button class="close-btn" onclick="closeChart()">' + icon("x", 18) + '</button></div>' +
+    (img ? '<a href="' + img + '" target="_blank" rel="noopener noreferrer"><img src="' + img + '" alt="Chart" onerror="this.parentNode.outerHTML=\'<p class=hint>Bild konnte nicht geladen werden.</p>\'" /></a>'
+         : '<p class="hint">Für die Vorschau braucht es einen Snapshot-Link (tradingview.com/x/...).</p>') +
+    '<div style="display:flex;gap:8px"><a class="btn btn-outline" href="' + link + '" target="_blank" rel="noopener noreferrer">' + icon("external", 14) + ' ' + t("openChart") + '</a>' +
+    '<button class="btn btn-outline" onclick="editChartLink(\'' + tr.id + '\')">' + icon("pencil", 13) + ' Link</button></div></div>';
+}
+function closeChart() { document.getElementById("chartPanel").innerHTML = ""; }
+function editChartLink(id) {
+  const tr = trades.find((x) => x.id === id);
+  if (!tr) return;
+  const v = prompt("TradingView-Link einfügen", tr.chartUrl || "");
+  if (v === null) return;
+  const url = normalizeUrl(v.trim());
+  trades = trades.map((x) => x.id === id ? Object.assign({}, x, { chartUrl: url, u: Date.now() }) : x);
+  saveTrades(); renderContent();
+  if (url) openChart(id); else closeChart();
+}
 function tradeRow(tr) {
   const dirIcon = tr.direction === "long" ? icon("trendUp", 12) : icon("trendDown", 12);
   const dirClass = tr.direction === "long" ? "tone-pos" : "tone-neg";
@@ -1054,6 +1089,7 @@ function tradeRow(tr) {
     '<td class="mono" style="color:var(--text-muted);font-size:12px">' + (esc(tr.rrPlanned) || "—") + '</td>' +
     '<td style="font-size:12px">' + emotionBadge(tr.psychology) + '</td>' +
     '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span></td>' +
+    '<td><button class="chart-link" onclick="event.stopPropagation(); ' + (tr.chartUrl ? 'openChart' : 'editChartLink') + '(\'' + tr.id + '\')">' + (tr.chartUrl ? 'TradingView' : '+ Link') + '</button></td>' +
     '<td><div class="row-actions">' +
       (tr.chartUrl ? '<a class="icon-btn" href="' + esc(normalizeUrl(tr.chartUrl)) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="' + t("openChart") + '">' + icon("external", 13) + '</a>' : '') +
       '<button class="icon-btn" onclick="event.stopPropagation(); duplicateTrade(\'' + tr.id + '\')" title="' + t("btnDuplicate") + '">' + icon("copy", 13) + '</button>' +
