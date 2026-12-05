@@ -398,6 +398,12 @@ async function syncPull() {
     const known = new Set((base.trades || []).concat(trades).map((tr) => tr.id));
     const incoming = { trades: (base.trades || []).concat(mt5.filter((m) => !known.has(m.id))) };
     const merged = mergeState(localState(), Object.assign({}, base, incoming));
+    // Timing aus MT5 nachtragen, ohne manuelle Eingaben zu überschreiben
+    const byId = new Map(mt5.map((m) => [m.id, m]));
+    merged.trades = merged.trades.map((tr) => {
+      const m = byId.get(tr.id);
+      return m && m.timing && !tr.timing ? Object.assign({}, tr, { timing: m.timing, entryTime: m.entryTime }) : tr;
+    });
     applyState(merged);
     if (!remote || stable(remote) !== stable(merged)) {
       await gistApi("PATCH", "/" + syncGistId, { files: {
@@ -1771,6 +1777,7 @@ function buildTradeDetailHTML(tr) {
   html += detailRow(t("fieldCyclePlanned"), tr.dailyCyclePlanned);
   html += detailRow(t("fieldCycleActual"), tr.dailyCycleActual);
   html += detailRow(t("thTiming"), tr.timing);
+  html += detailRow(lang === "en" ? "Entry time" : "Einstiegszeit", tr.entryTime);
   html += detailRow(t("detailEntry"), tr.entryPrice);
   html += detailRow(t("detailExit"), tr.exitPrice);
   html += detailRow(t("detailSize"), tr.positionSize);
