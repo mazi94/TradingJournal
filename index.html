@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Trade Ledger</title>
 <meta name="theme-color" content="#0c0a09" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230c0a09'/%3E%3Ccircle cx='50' cy='50' r='30' fill='none' stroke='%23d4a534' stroke-width='5'/%3E%3Ctext x='50' y='60' font-size='34' font-family='Georgia,serif' fill='%23d4a534' text-anchor='middle'%3ETL%3C/text%3E%3C/svg%3E" />
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230c0a09'/%3E%3Ccircle cx='50' cy='50' r='30' fill='none' stroke='%23d4a534' stroke-width='5'/%3E%3Ctext x='50' y='60' font-size='34' font-family='Georgia,serif' fill='%23d4a534' text-anchor='middle'%3ETL%3C/text%3E%3C/svg%3E" />
 <style>
@@ -187,6 +190,49 @@
     width: max(420px, calc((100vw - 1100px) / 2 - 16px)); max-width: calc(100vw - 32px); background: var(--card); border: 1px solid var(--border-light); border-radius: 8px; padding: 12px; overflow: auto; }
   .chart-panel img { width: 100%; border-radius: 6px; cursor: zoom-in; }
   .chart-link { background: none; border: 1px solid var(--border-light); border-radius: 999px; color: var(--amber); cursor: pointer; font-size: 11px; padding: 3px 10px; white-space: nowrap; }
+  @media (max-width: 700px) {
+    .container { padding: 12px 10px 96px; }
+    .h1 { font-size: 22px; }
+    .header-actions { width: 100%; }
+    .header-actions .btn-primary { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; border-radius: 999px; padding: 14px 20px; box-shadow: 0 4px 16px rgba(0,0,0,0.6); }
+    .filter-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .filter-group { min-width: 0; } .filter-group select { width: 100%; }
+    .filter-group:first-child select { width: calc(100% - 38px); }
+    .filter-count { margin: 0; grid-column: 1 / -1; }
+    .stats-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .stat-card { min-width: 0; padding: 10px 12px; }
+    .stat-value { font-size: 16px; overflow-wrap: anywhere; }
+    .seal-card { grid-column: 1 / -1; }
+    .assay-seal { width: 76px; height: 76px; }
+    .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .card { padding: 12px; min-width: 0; }
+    tbody tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; padding: 12px; }
+    tbody td:nth-child(1) { order: 1; }
+    tbody td:nth-child(8) { order: 2; font-size: 16px; }
+    tbody td:nth-child(3) { order: 3; }
+    tbody td:nth-child(4) { order: 4; text-align: right; }
+    tbody td:nth-child(2) { order: 5; }
+    tbody td:nth-child(9) { order: 6; text-align: right; }
+    tbody td:nth-child(5), tbody td:nth-child(7) { order: 7; grid-column: 1 / -1; }
+    tbody td:nth-child(6) { display: none; }
+    tbody td:last-child { order: 8; grid-column: 1 / -1; }
+    .chart-link { padding: 8px 16px; font-size: 13px; }
+    .icon-btn svg { width: 18px; height: 18px; }
+    .modal-side { max-width: none; padding: 16px; }
+    .modal-center-wrap { padding: 8px; }
+    .modal-center { max-height: 92dvh; }
+    .modal-side .modal-actions { position: sticky; bottom: -16px; background: var(--bg); padding: 12px 0; }
+    .modal-head { position: sticky; top: -16px; background: var(--bg); padding: 12px 0; z-index: 1; }
+    .chip { padding: 9px 14px; font-size: 13px; }
+    .toggle-btn { min-height: 40px; }
+    #profitPeriodToggle { width: 100% !important; }
+    .card div:has(> #profitPeriodToggle) { flex-wrap: wrap; width: 100%; }
+    .toggle-btn { min-width: 0; }
+    .assay-label { font-size: 7px; letter-spacing: 0.1em; }
+    tbody td:nth-child(5), tbody td:nth-child(7) { font-size: 11px; }
+    tbody td:nth-child(5):has(> span:only-child), tbody td:nth-child(7):has(> span:only-child:not(.badge)) { display: none; }
+    .chart-panel { top: 8px; right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none; }
+  }
 </style>
 </head>
 <body>
