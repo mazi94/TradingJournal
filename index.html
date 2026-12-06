@@ -523,13 +523,55 @@ async function syncPull() {
   }
 }
 function accountName(id) { return id ? (meta.accounts[id] || id) : "Manuell"; }
-function accountIds() { return Array.from(new Set(trades.map((tr) => tr.account || "").concat(Object.keys(meta.accounts)))).filter((a) => a && a[0] !== "~").sort(); }
+function accountIds() { return Array.from(new Set(trades.map((tr) => tr.account || "").concat(Object.keys(meta.accounts)).concat(accountInfo.map((a) => String(a.login))))).filter((a) => a && a[0] !== "~").sort(); }
 function renameAccount() {
   if (!filterAccount || filterAccount === "-") { alert("Zuerst im Filter ein Konto auswählen."); return; }
   const n = prompt("Name für Konto " + filterAccount, meta.accounts[filterAccount] || "");
   if (n === null) return;
   if (n.trim()) meta.accounts[filterAccount] = n.trim(); else delete meta.accounts[filterAccount];
   touch("a:" + filterAccount); refreshView();
+}
+function addAccount() {
+  const id = prompt(lang === "en" ? "Account ID or name (e.g. MT5 login or 'Prop Challenge 1')" : "Konto-ID oder Name (z.B. MT5-Login oder 'Prop Challenge 1')");
+  if (id === null || !id.trim()) return;
+  const key = id.trim();
+  if (key[0] === "~") { alert(lang === "en" ? "Invalid ID" : "Ungültige ID"); return; }
+  if (!meta.accounts[key]) meta.accounts[key] = key;
+  const label = prompt(lang === "en" ? "Display name (optional)" : "Anzeigename (optional)", meta.accounts[key] || key);
+  if (label !== null && label.trim()) meta.accounts[key] = label.trim();
+  touch("a:" + key);
+  filterAccount = key;
+  refreshView();
+  openRules(key);
+}
+function removeAccount(id) {
+  if (!id) return;
+  if (!confirm((lang === "en" ? "Remove account name/rules for " : "Konto-Name/Regeln entfernen für ") + accountName(id) + "?\n" + (lang === "en" ? "Trades stay in the journal." : "Trades bleiben im Journal."))) return;
+  delete meta.accounts[id];
+  delete meta.accounts["~" + id];
+  touch("a:" + id);
+  touch("a:~" + id);
+  if (filterAccount === id) filterAccount = "";
+  refreshView();
+}
+function factoryReset() {
+  const msg1 = lang === "en"
+    ? "FULL RESET: delete all trades, journal, goals, accounts, settings and sync data on this device?\n\nThis cannot be undone. Export a backup first if needed."
+    : "KOMPLETT-RESET: Alle Trades, Journal, Ziele, Konten, Einstellungen und Sync-Daten auf diesem Gerät löschen?\n\nDas kann nicht rückgängig gemacht werden. Bei Bedarf vorher exportieren.";
+  if (!confirm(msg1)) return;
+  const msg2 = lang === "en" ? "Really wipe everything? Type confirmation will follow." : "Wirklich alles löschen? Letzte Bestätigung folgt.";
+  if (!confirm(msg2)) return;
+  const typed = prompt(lang === "en" ? 'Type RESET to confirm' : 'Zum Bestätigen RESET eingeben');
+  if (typed !== "RESET") { alert(lang === "en" ? "Cancelled." : "Abgebrochen."); return; }
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf("ledger:") === 0) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch (e) { console.error(e); }
+  location.reload();
 }
 function isIncomplete(tr) { return String(tr.id).startsWith("mt5-") && ((!isHidden("timing") && !tr.timing) || (!isHidden("entryModel") && !tr.entryModel) || (!isHidden("psych") && currentEmotions().length > 0 && !(tr.psychology || []).length)); }
 
@@ -660,6 +702,17 @@ function openSettings() {
     '<div class="field">' + headingInput("grade") + headingInput("plan") + '</div>' +
     '<div class="field"><label>Angezeigte Felder</label>' + HIDEABLE.map((h) => '<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)"><input type="checkbox" style="width:auto" id="show_' + h[0] + '"' + (lines(cfg("hidden")).includes(h[0]) ? '' : ' checked') + ' /><span id="showlbl_' + h[0] + '">' + esc(showLabel(h)) + '</span></label>').join("") + '</div>' +
     '<label style="display:flex;gap:8px;font-size:12px"><input type="checkbox" id="set_recalc" /> Timing aller MT5-Trades neu berechnen (überschreibt von Hand geänderte)</label>' +
+    '<div style="margin:16px 0;padding:12px;border:1px solid var(--border);border-radius:8px">' +
+      '<div class="stat-label" style="margin-bottom:8px">Konten &amp; Einführung</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
+        '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); addAccount()">' + (lang === "en" ? "+ Add account" : "+ Konto hinzufügen") + '</button>' +
+        '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); showWelcome()">' + (lang === "en" ? "Show welcome / templates" : "Willkommen / Vorlagen zeigen") + '</button>' +
+      '</div></div>' +
+    '<div style="margin:16px 0;padding:12px;border:1px solid rgba(251,113,133,0.35);border-radius:8px">' +
+      '<div class="stat-label" style="margin-bottom:6px;color:var(--rose)">Danger Zone</div>' +
+      '<p class="hint" style="margin:0 0 8px">' + (lang === "en" ? "Deletes all local journal data on this device. Cloud Gist is not deleted." : "Löscht alle lokalen Journal-Daten auf diesem Gerät. Der Cloud-Gist bleibt bestehen.") + '</p>' +
+      '<button class="btn btn-danger" style="font-size:12px" onclick="factoryReset()">' + (lang === "en" ? "Full reset…" : "Komplett-Reset…") + '</button>' +
+    '</div>' +
     '<div class="modal-actions"><button class="btn btn-primary" style="flex:1;justify-content:center" onclick="saveSettings()">' + t("btnSave") + '</button>' +
     '<button class="btn btn-outline" onclick="resetSettings()">Standard</button><button class="btn btn-outline" onclick="emptySettings()">Leer</button></div></div>' +
     '<div class="preview-panel"><div class="eyebrow">Vorschau: so sieht „Neuer Trade“ aus</div><div id="previewBox" inert></div></div>';
@@ -888,13 +941,34 @@ function fmtDate(d) {
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 function emptyTrade() {
   return {
-    id: null, date: todayISO(), timing: "", symbol: cfg("symbol"), direction: "long",
+    id: null, date: todayISO(), timing: "", symbol: cfg("symbol"), direction: "long", account: "",
     tradeType: "", entryModel: "", dailyCyclePlanned: "", dailyCycleActual: "",
     entryPrice: "", exitPrice: "", positionSize: "", riskAmount: "", commission: "", grade: "",
     rrPlanned: "", rrActual: "", pnl: "",
     planFollowed: "", mistakes: [],
     confluences: [], psychology: [], psychologyNotes: "", chartUrl: "", notes: "", slPrice: "", tpPrice: "", closeTime: "", durationSec: "", partials: "", riskPct: "",
   };
+}
+function parseRValue(v) {
+  if (v == null || v === "" || v === "—") return NaN;
+  const m = String(v).match(/([+-]?\d+(?:\.\d+)?)/);
+  return m ? parseFloat(m[1]) : NaN;
+}
+function resolveRRActual(tr) {
+  if (tr.rrActual && tr.rrActual !== "—" && String(tr.rrActual).trim() !== "") return String(tr.rrActual);
+  const risk = Number(tr.riskAmount), pnl = Number(tr.pnl);
+  if (risk > 0 && isFinite(pnl) && tr.pnl !== "" && tr.pnl != null) {
+    const rr = pnl / risk;
+    return (rr >= 0 ? "+" : "") + rr.toFixed(2) + "R";
+  }
+  return "";
+}
+function displayRRCell(tr) {
+  const r = resolveRRActual(tr);
+  if (!r) return "—";
+  const n = parseRValue(r);
+  const cls = isFinite(n) ? (n >= 0 ? "tone-pos" : "tone-neg") : "";
+  return '<span class="' + cls + '">' + esc(r) + '</span>';
 }
 
 function icon(name, size) {
@@ -948,7 +1022,7 @@ function getSortedForTable(list) {
   return [...list].sort((a, b) => {
     let av, bv;
     if (sortColumn === "symbol") { av = a.symbol || ""; bv = b.symbol || ""; }
-    else if (sortColumn === "rr") { av = parseFloat(a.rrPlanned) || 0; bv = parseFloat(b.rrPlanned) || 0; }
+    else if (sortColumn === "rr") { av = parseRValue(resolveRRActual(a)) || 0; bv = parseRValue(resolveRRActual(b)) || 0; }
     else if (sortColumn === "pnl") { av = a.pnl; bv = b.pnl; }
     else { av = a.date; bv = b.date; }
     if (av < bv) return -1 * factor;
@@ -1123,7 +1197,9 @@ function renderFilterBar() {
   el.innerHTML =
     '<div class="filter-bar" id="filterBarInner">' +
       '<div class="filter-group"><label>Konto</label><select id="fAccount" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="-">Manuell</option>' +
-        accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + '</option>').join("") + '</select> <button class="btn-icon" style="padding:5px 8px" title="Konto benennen" onclick="renameAccount()">' + icon("pencil", 12) + '</button></div>' +
+        accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + '</option>').join("") + '</select> ' +
+        '<button class="btn-icon" style="padding:5px 8px" title="' + (lang === "en" ? "Add account" : "Konto hinzufügen") + '" onclick="addAccount()">' + icon("plus", 12) + '</button>' +
+        '<button class="btn-icon" style="padding:5px 8px" title="Konto benennen" onclick="renameAccount()">' + icon("pencil", 12) + '</button></div>' +
       '<div class="filter-group"><label>Status</label><select id="fOpen" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="1">' + (lang === "en" ? "Incomplete" : "Unvollständig") + '</option></select></div>' +
       '<div class="filter-group"><label>' + t("fDateRange") + '</label><select id="fDateRange" onchange="onFilterChange()">' +
         '<option value="all">' + t("fAlle") + '</option>' +
@@ -1179,7 +1255,8 @@ function renderContent() {
 
   if (trades.length === 0) {
     content.innerHTML = '<div class="empty-state"><p>' + t("emptyState") + '</p>' +
-      '<button class="link-btn" onclick="openTradeForm(null)">' + t("emptyLink") + '</button></div>';
+      '<button class="link-btn" onclick="openTradeForm(null)">' + t("emptyLink") + '</button></div>' +
+      propCardHTML();
     return;
   }
 
@@ -1365,7 +1442,7 @@ function tradeRow(tr) {
     '<td>' + esc(tr.symbol) + (tr.account ? '<div style="font-size:10px;color:var(--text-faint)">' + esc(accountName(tr.account)) + '</div>' : '') + (isIncomplete(tr) ? '<span class="badge" style="color:var(--amber);border-color:var(--amber-dim)">' + (lang === "en" ? "incomplete" : "unvollständig") + '</span>' : '') + '</td>' +
     '<td><span class="' + dirClass + '" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">' + dirIcon + dirLabel + '</span></td>' +
     '<td class="truncate" style="color:var(--text-muted);font-size:12px" title="' + esc((tr.confluences||[]).join(", ")) + '">' + typeTag + (esc((tr.confluences||[]).join(", ")) || '<span style="color:#44403c">—</span>') + '</td>' +
-    '<td class="mono" style="color:var(--text-muted);font-size:12px">' + (esc(tr.rrPlanned) || "—") + '</td>' +
+    '<td class="mono" style="font-size:12px;font-weight:600">' + displayRRCell(tr) + '</td>' +
     '<td style="font-size:12px">' + emotionBadge(tr.psychology) + '</td>' +
     '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span></td>' +
     '<td><button class="chart-link" onclick="event.stopPropagation(); ' + (tr.chartUrl ? 'openChart' : 'editChartLink') + '(\'' + tr.id + '\')">' + (tr.chartUrl ? 'TradingView' : '+ Link') + '</button></td>' +
@@ -2034,6 +2111,10 @@ function saveTradeForm() {
   const f = currentFormData;
   if (!(f.date && f.symbol && f.pnl !== "")) return;
   const cleaned = Object.assign({}, f, { pnl: Number(f.pnl) || 0, riskAmount: f.riskAmount === "" ? "" : Number(f.riskAmount), chartUrl: normalizeUrl(f.chartUrl) });
+  cleaned.rrActual = computeRRDisplay(cleaned);
+  if ((!cleaned.rrPlanned || cleaned.rrPlanned === "") && +cleaned.entryPrice && +cleaned.slPrice && +cleaned.tpPrice && +cleaned.entryPrice !== +cleaned.slPrice) {
+    cleaned.rrPlanned = "1:" + (Math.abs(+cleaned.tpPrice - +cleaned.entryPrice) / Math.abs(+cleaned.entryPrice - +cleaned.slPrice)).toFixed(2);
+  }
   cleaned.u = Date.now();
   if (cleaned.id) {
     trades = trades.map((t) => (t.id === cleaned.id ? cleaned : t));
@@ -2086,7 +2167,7 @@ function buildTradeDetailHTML(tr) {
   html += detailRow(t("detailSize"), tr.positionSize);
   html += detailRow(t("detailRisk"), tr.riskAmount !== "" ? fmtMoney(tr.riskAmount) : "");
   html += detailRow(t("detailRRPlanned"), tr.rrPlanned);
-  html += detailRow(t("detailRRActual"), tr.rrActual);
+  html += detailRow(t("detailRRActual"), resolveRRActual(tr) || tr.rrActual);
   html += detailRow(t("fieldCommission"), tr.commission !== "" && tr.commission !== undefined ? fmtMoney(tr.commission) : "");
   if (tr.commission !== "" && tr.commission !== undefined && Number(tr.commission) !== 0) {
     html += detailRow(t("fieldNetPnl"), fmtMoney((Number(tr.pnl)||0) - (Number(tr.commission)||0)));
@@ -2461,9 +2542,16 @@ function ruleRow(label, pct, limit, size, target) {
 }
 function propCardHTML() {
   const ids = Array.from(new Set(accountIds().concat(accountInfo.map((a) => String(a.login))))).filter((id) => filterAccount === "" || id === filterAccount);
-  if (!ids.length) return "";
   const today = todayISO();
-  return '<div class="card" id="propCard" style="margin-bottom:24px"><div class="card-title serif">Prop-Firm-Regeln</div>' + ids.map((id) => {
+  const head = '<div class="card" id="propCard" style="margin-bottom:24px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div class="card-title serif" style="margin:0">Prop-Firm-Regeln</div>' +
+    '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>';
+  if (!ids.length) {
+    return head + '<p class="hint" style="margin:8px 0 4px">' + (lang === "en"
+      ? "No accounts yet. Add one manually or sync from MT5 — then set daily loss / max loss / profit target."
+      : "Noch keine Konten. Manuell hinzufügen oder per MT5 syncen — danach Tagesverlust / Max-DD / Profit-Ziel setzen.") +
+      '</p><p class="hint">Näherung: Tagesverlust und Gesamtverlust nutzen Equity aus MT5 bzw. geschlossene Trades; die Regeln deiner Firma können abweichen.</p></div>';
+  }
+  return head + ids.map((id) => {
     const r = getRules(id), trs = trades.filter((x) => String(x.account || "") === id), info = accountInfo.find((a) => String(a.login) === id);
     const size = Number(r.size) || (info ? Number(info.deposits) : 0), has = size > 0 && (r.target || r.daily || r.max);
     let body = '<p class="hint">Noch keine Regeln festgelegt.</p>';
@@ -2474,8 +2562,9 @@ function propCardHTML() {
         (r.daily ? ruleRow("Tagesverlust", Math.max(0, -(todayPnl + floating)) / size * 100, Number(r.daily), size) : "") +
         (r.max ? ruleRow("Gesamtverlust", Math.max(0, size - equity) / size * 100, Number(r.max), size) : "");
     }
-    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px">' + esc(accountName(id)) + '</span>' +
-      '<button class="chart-link" onclick="openRules(\'' + esc(id) + '\')">' + (has ? "Regeln" : "Regeln festlegen") + '</button></div>' + body + '</div>';
+    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:13px">' + esc(accountName(id)) + '</span>' +
+      '<span style="display:flex;gap:6px"><button class="chart-link" onclick="openRules(\'' + esc(id) + '\')">' + (has ? "Regeln" : "Regeln festlegen") + '</button>' +
+      '<button class="chart-link" onclick="removeAccount(\'' + esc(id) + '\')" title="Entfernen">✕</button></span></div>' + body + '</div>';
   }).join("") + '<p class="hint">Näherung: Tagesverlust und Gesamtverlust nutzen Equity aus MT5 bzw. geschlossene Trades; die Regeln deiner Firma können abweichen.</p></div>';
 }
 function openRules(id) {
