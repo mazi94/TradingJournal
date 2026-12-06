@@ -453,18 +453,81 @@ function setAccountInfo(list) {
   ["acctCard", "propCard"].forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
   if (row) row.insertAdjacentHTML("afterend", accountsCardHTML() + propCardHTML());
 }
+function isPropAccount(id) {
+  if (!id || id === "-") return false;
+  const r = getRules(id);
+  return !!r.prop;
+}
+function accountSnapshot(id) {
+  const info = accountInfo.find((a) => String(a.login) === String(id));
+  const r = getRules(id);
+  const trs = trades.filter((x) => String(x.account || "") === String(id));
+  const closedPnl = trs.reduce((s, t) => s + (Number(t.pnl) || 0), 0);
+  const start = Number(r.size) || (info ? Number(info.deposits) : 0) || 0;
+  const bal = info ? Number(info.balance) : (start ? start + closedPnl : NaN);
+  const eq = info ? Number(info.equity) : bal;
+  const dep = info ? Number(info.deposits) : start;
+  const net = isFinite(bal) && isFinite(dep) ? bal - dep : closedPnl;
+  const base = dep > 0 ? dep : (start > 0 ? start : 0);
+  const pct = base > 0 && isFinite(net) ? (net / base) * 100 : NaN;
+  return {
+    id: String(id), name: accountName(id), prop: isPropAccount(id),
+    balance: bal, equity: eq, deposits: dep, net: net, pct: pct,
+    closedPnl: closedPnl, tradeCount: trs.length,
+    company: info ? (info.company || "") : "", currency: info ? (info.currency || "") : "",
+    updated: info ? (info.updated || "") : "", fromMt5: !!info
+  };
+}
 function accountsCardHTML() {
-  const list = accountInfo.filter((a) => filterAccount === "" || String(a.login) === filterAccount);
-  if (!list.length) return "";
-  const item = (label, value, cls) => '<div><div class="stat-label">' + label + '</div><div class="mono ' + (cls || "") + '" style="font-size:15px">' + value + '</div></div>';
-  return '<div class="card" id="acctCard" style="margin-bottom:24px"><div class="card-title serif">Konten (MT5)</div>' + list.map((a) => {
-    const bal = Number(a.balance), eq = Number(a.equity), dep = Number(a.deposits), net = bal - dep, pct = dep > 0 ? (net / dep) * 100 : NaN;
-    const tone = net >= 0 ? "tone-pos" : "tone-neg";
-    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="font-size:13px;margin-bottom:8px">' + esc(accountName(String(a.login))) +
-      ' <span style="font-size:10px;color:var(--text-faint)">' + esc(a.company || "") + ' · ' + esc(a.currency || "") + ' · ' + esc(a.updated || "") + '</span></div>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:20px">' + item("Kontostand", fmtMoney(bal)) + item("Equity", fmtMoney(eq)) + item("Einzahlungen", fmtMoney(dep)) +
-      item("Ergebnis", fmtMoney(net), tone) + item("Performance", isFinite(pct) ? pct.toFixed(2) + "%" : "—", tone) + '</div></div>';
-  }).join("") + '</div>';
+  const ids = accountIds().filter((id) => filterAccount === "" || id === filterAccount);
+  // MT5-only accounts already in accountIds via accountInfo merge
+  if (!ids.length && !accountInfo.length) return "";
+  const snaps = (ids.length ? ids : accountInfo.map((a) => String(a.login)))
+    .filter((id, i, arr) => arr.indexOf(id) === i)
+    .filter((id) => filterAccount === "" || id === filterAccount)
+    .map(accountSnapshot);
+  if (!snaps.length) return "";
+  const item = (label, value, cls) => '<div><div class="stat-label">' + label + '</div><div class="mono ' + (cls || "") + '" style="font-size:14px">' + value + '</div></div>';
+  const totBal = snaps.reduce((s, x) => s + (isFinite(x.balance) ? x.balance : 0), 0);
+  const totEq = snaps.reduce((s, x) => s + (isFinite(x.equity) ? x.equity : 0), 0);
+  const totDep = snaps.reduce((s, x) => s + (isFinite(x.deposits) && x.deposits > 0 ? x.deposits : 0), 0);
+  const totNet = snaps.reduce((s, x) => s + (isFinite(x.net) ? x.net : 0), 0);
+  const totTone = totNet >= 0 ? "tone-pos" : "tone-neg";
+  const showTotal = filterAccount === "" && snaps.length > 1;
+  return '<div class="card" id="acctCard" style="margin-bottom:24px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">' +
+      '<div class="card-title serif" style="margin:0">' + (lang === "en" ? "Accounts overview" : "Konten-Übersicht") + '</div>' +
+      '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>' +
+    (showTotal ? '<div style="display:flex;flex-wrap:wrap;gap:20px;padding:10px 0 6px;border-bottom:1px solid var(--border)">' +
+      item(lang === "en" ? "Accounts" : "Konten", String(snaps.length)) +
+      item(lang === "en" ? "Balance Σ" : "Kontostand Σ", fmtMoney(totBal)) +
+      item("Equity Σ", fmtMoney(totEq)) +
+      item(lang === "en" ? "Result Σ" : "Ergebnis Σ", fmtMoney(totNet), totTone) +
+    '</div>' : "") +
+    snaps.map((a) => {
+      const tone = isFinite(a.net) && a.net >= 0 ? "tone-pos" : "tone-neg";
+      const badge = a.prop
+        ? '<span class="badge" style="margin-left:6px;background:rgba(212,165,52,0.2);color:var(--amber);border-color:rgba(212,165,52,0.45)">PROP</span>'
+        : '<span class="badge badge-neutral" style="margin-left:6px">' + (lang === "en" ? "Private" : "Privat") + '</span>';
+      const meta = [a.company, a.currency, a.updated].filter(Boolean).join(" · ");
+      return '<div style="padding:10px 0;border-top:1px solid var(--border)">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+          '<div style="font-size:13px">' + esc(a.name) + badge +
+            (meta ? ' <span style="font-size:10px;color:var(--text-faint)">' + esc(meta) + '</span>' : '') +
+            (!a.fromMt5 ? ' <span style="font-size:10px;color:var(--text-faint)">' + (lang === "en" ? "(manual / trades)" : "(manuell / Trades)") + '</span>' : '') +
+          '</div>' +
+          '<span style="display:flex;gap:6px">' +
+            (a.prop ? '<button class="chart-link" onclick="openRules(\'' + esc(a.id) + '\')">' + (lang === "en" ? "Rules" : "Regeln") + '</button>' : '<button class="chart-link" onclick="openRules(\'' + esc(a.id) + '\')">' + (lang === "en" ? "Settings" : "Einstellungen") + '</button>') +
+          '</span></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:20px">' +
+          item(lang === "en" ? "Balance" : "Kontostand", isFinite(a.balance) ? fmtMoney(a.balance) : "—") +
+          item("Equity", isFinite(a.equity) ? fmtMoney(a.equity) : "—") +
+          item(lang === "en" ? "Deposits" : "Einzahlungen", isFinite(a.deposits) && a.deposits > 0 ? fmtMoney(a.deposits) : "—") +
+          item(lang === "en" ? "Result" : "Ergebnis", isFinite(a.net) ? fmtMoney(a.net) : "—", tone) +
+          item("Performance", isFinite(a.pct) ? a.pct.toFixed(2) + "%" : "—", tone) +
+          item(lang === "en" ? "Trades" : "Trades", String(a.tradeCount)) +
+        '</div></div>';
+    }).join("") + '</div>';
 }
 function effCapital() {
   if (startCapital > 0) return startCapital;
@@ -1197,7 +1260,7 @@ function renderFilterBar() {
   el.innerHTML =
     '<div class="filter-bar" id="filterBarInner">' +
       '<div class="filter-group"><label>Konto</label><select id="fAccount" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="-">Manuell</option>' +
-        accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + '</option>').join("") + '</select> ' +
+        accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + (isPropAccount(a) ? " · PROP" : "") + '</option>').join("") + '</select> ' +
         '<button class="btn-icon" style="padding:5px 8px" title="' + (lang === "en" ? "Add account" : "Konto hinzufügen") + '" onclick="addAccount()">' + icon("plus", 12) + '</button>' +
         '<button class="btn-icon" style="padding:5px 8px" title="Konto benennen" onclick="renameAccount()">' + icon("pencil", 12) + '</button></div>' +
       '<div class="filter-group"><label>Status</label><select id="fOpen" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="1">' + (lang === "en" ? "Incomplete" : "Unvollständig") + '</option></select></div>' +
@@ -1256,7 +1319,7 @@ function renderContent() {
   if (trades.length === 0) {
     content.innerHTML = '<div class="empty-state"><p>' + t("emptyState") + '</p>' +
       '<button class="link-btn" onclick="openTradeForm(null)">' + t("emptyLink") + '</button></div>' +
-      propCardHTML();
+      accountsCardHTML() + propCardHTML();
     return;
   }
 
@@ -2020,7 +2083,7 @@ function buildTradeFormHTML() {
 
       '<div id="overtradingWarning">' + computeOvertradingWarning(f) + '</div>' +
 
-      '<div class="field"><label>Konto</label><select onchange="fUpdate(\'account\', this.value)"><option value="">Manuell</option>' + accountIds().map((a) => '<option value="' + esc(a) + '"' + (f.account === a ? ' selected' : '') + '>' + esc(accountName(a)) + '</option>').join("") + '</select></div>' +
+      '<div class="field"><label>Konto</label><select onchange="fUpdate(\'account\', this.value)"><option value="">Manuell</option>' + accountIds().map((a) => '<option value="' + esc(a) + '"' + (f.account === a ? ' selected' : '') + '>' + esc(accountName(a)) + (isPropAccount(a) ? " · PROP" : "") + '</option>').join("") + '</select></div>' +
       '<div class="field"><label>' + t("fieldSymbol") + '</label><input type="text" value="' + esc(f.symbol) + '" oninput="fUpdate(\'symbol\', this.value.toUpperCase())" /></div>' +
 
       '<div class="field"><label>' + t("fieldDirection") + '</label><div class="toggle-group" id="dirToggle">' +
@@ -2541,20 +2604,30 @@ function ruleRow(label, pct, limit, size, target) {
     '<div style="height:6px;background:rgba(41,37,36,0.6);border-radius:3px;overflow:hidden"><div style="height:100%;width:' + ratio * 100 + '%;background:' + color + '"></div></div></div>';
 }
 function propCardHTML() {
-  const ids = Array.from(new Set(accountIds().concat(accountInfo.map((a) => String(a.login))))).filter((id) => filterAccount === "" || id === filterAccount);
+  // Privat-Konto gefiltert → Prop-Karte ausblenden
+  if (filterAccount && filterAccount !== "-" && !isPropAccount(filterAccount)) return "";
+  const allIds = Array.from(new Set(accountIds().concat(accountInfo.map((a) => String(a.login)))));
+  const ids = allIds.filter((id) => isPropAccount(id) && (filterAccount === "" || id === filterAccount));
   const today = todayISO();
+  // Keine Prop-Konten und kein "alle"-Filter mit Hinweis nur wenn es überhaupt Konten gibt und keines Prop ist
+  if (!ids.length) {
+    if (filterAccount && filterAccount !== "-") return ""; // einzelnes Prop gefiltert, aber Flag fehlt → still
+    const anyAccounts = allIds.length > 0;
+    if (!anyAccounts) {
+      return '<div class="card" id="propCard" style="margin-bottom:24px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div class="card-title serif" style="margin:0">Prop-Firm-Regeln</div>' +
+        '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>' +
+        '<p class="hint">' + (lang === "en"
+          ? "Mark an account as Prop in its settings to track daily loss / max DD / profit target here."
+          : "Markiere ein Konto in den Einstellungen als Prop, um hier Tagesverlust / Max-DD / Profit-Ziel zu tracken.") + '</p></div>';
+    }
+    return ""; // es gibt Konten, aber keines ist Prop → Karte weglassen
+  }
   const head = '<div class="card" id="propCard" style="margin-bottom:24px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div class="card-title serif" style="margin:0">Prop-Firm-Regeln</div>' +
     '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>';
-  if (!ids.length) {
-    return head + '<p class="hint" style="margin:8px 0 4px">' + (lang === "en"
-      ? "No accounts yet. Add one manually or sync from MT5 — then set daily loss / max loss / profit target."
-      : "Noch keine Konten. Manuell hinzufügen oder per MT5 syncen — danach Tagesverlust / Max-DD / Profit-Ziel setzen.") +
-      '</p><p class="hint">Näherung: Tagesverlust und Gesamtverlust nutzen Equity aus MT5 bzw. geschlossene Trades; die Regeln deiner Firma können abweichen.</p></div>';
-  }
   return head + ids.map((id) => {
     const r = getRules(id), trs = trades.filter((x) => String(x.account || "") === id), info = accountInfo.find((a) => String(a.login) === id);
     const size = Number(r.size) || (info ? Number(info.deposits) : 0), has = size > 0 && (r.target || r.daily || r.max);
-    let body = '<p class="hint">Noch keine Regeln festgelegt.</p>';
+    let body = '<p class="hint">' + (lang === "en" ? "No rules set yet." : "Noch keine Regeln festgelegt.") + '</p>';
     if (has) {
       const total = trs.reduce((x, y) => x + y.pnl, 0), todayPnl = trs.filter((x) => x.date === today).reduce((x, y) => x + y.pnl, 0);
       const equity = info ? Number(info.equity) : size + total, floating = info ? Number(info.equity) - Number(info.balance) : 0;
@@ -2562,23 +2635,39 @@ function propCardHTML() {
         (r.daily ? ruleRow("Tagesverlust", Math.max(0, -(todayPnl + floating)) / size * 100, Number(r.daily), size) : "") +
         (r.max ? ruleRow("Gesamtverlust", Math.max(0, size - equity) / size * 100, Number(r.max), size) : "");
     }
-    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:13px">' + esc(accountName(id)) + '</span>' +
+    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:13px">' + esc(accountName(id)) +
+      ' <span class="badge" style="background:rgba(212,165,52,0.2);color:var(--amber);border-color:rgba(212,165,52,0.45)">PROP</span></span>' +
       '<span style="display:flex;gap:6px"><button class="chart-link" onclick="openRules(\'' + esc(id) + '\')">' + (has ? "Regeln" : "Regeln festlegen") + '</button>' +
       '<button class="chart-link" onclick="removeAccount(\'' + esc(id) + '\')" title="Entfernen">✕</button></span></div>' + body + '</div>';
   }).join("") + '<p class="hint">Näherung: Tagesverlust und Gesamtverlust nutzen Equity aus MT5 bzw. geschlossene Trades; die Regeln deiner Firma können abweichen.</p></div>';
 }
 function openRules(id) {
-  const r = getRules(id), inp = (k, label) => '<div class="field"><label>' + label + '</label><input id="rl_' + k + '" type="number" step="any" value="' + (r[k] || "") + '" /></div>';
+  const r = getRules(id);
+  const inp = (k, label) => '<div class="field"><label>' + label + '</label><input id="rl_' + k + '" type="number" step="any" value="' + (r[k] || "") + '" /></div>';
+  const propChecked = r.prop ? " checked" : "";
   document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:380px">' +
     '<div class="modal-head-sticky"><h2 class="modal-title serif">' + esc(accountName(id)) + '</h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
-    '<div style="padding:16px 24px">' + inp("size", "Startbalance") + inp("target", "Profit-Ziel (%)") + inp("daily", "Max. Tagesverlust (%)") + inp("max", "Max. Gesamtverlust (%)") +
+    '<div style="padding:16px 24px">' +
+    '<label style="display:flex;align-items:center;gap:10px;margin-bottom:16px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer">' +
+      '<input type="checkbox" id="rl_prop" style="width:auto"' + propChecked + ' />' +
+      '<span><strong>' + (lang === "en" ? "Prop firm account" : "Prop-Firm-Konto") + '</strong><br>' +
+      '<span class="hint" style="margin:0">' + (lang === "en"
+        ? "Enables daily loss / max DD / profit target tracking. Hidden when a private account is selected."
+        : "Aktiviert Tracking für Tagesverlust / Max-DD / Profit-Ziel. Wird ausgeblendet, wenn ein Privat-Konto gefiltert ist.") + '</span></span></label>' +
+    inp("size", lang === "en" ? "Starting balance" : "Startbalance") +
+    inp("target", lang === "en" ? "Profit target (%)" : "Profit-Ziel (%)") +
+    inp("daily", lang === "en" ? "Max daily loss (%)" : "Max. Tagesverlust (%)") +
+    inp("max", lang === "en" ? "Max total loss (%)" : "Max. Gesamtverlust (%)") +
     '<div style="display:flex;gap:8px"><button class="btn btn-primary" style="flex:1;justify-content:center" onclick="saveRules(\'' + esc(id) + '\')">' + t("btnSave") + '</button>' +
     '<button class="btn btn-outline" onclick="closeTradeDetail()">' + t("btnCancel") + '</button></div></div></div></div>';
 }
 function saveRules(id) {
   const v = (k) => Number(document.getElementById("rl_" + k).value) || 0;
-  const r = { size: v("size"), target: v("target"), daily: v("daily"), max: v("max") };
-  meta.accounts["~" + id] = (r.size || r.target || r.daily || r.max) ? JSON.stringify(r) : "";
+  const propEl = document.getElementById("rl_prop");
+  const prop = !!(propEl && propEl.checked);
+  const r = { prop: prop, size: v("size"), target: v("target"), daily: v("daily"), max: v("max") };
+  const hasData = prop || r.size || r.target || r.daily || r.max;
+  meta.accounts["~" + id] = hasData ? JSON.stringify(r) : "";
   touch("a:~" + id); closeTradeDetail(); refreshView();
 }
 
