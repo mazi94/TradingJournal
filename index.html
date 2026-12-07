@@ -2969,7 +2969,6 @@ function applyCopies() {
 }
 
 // ---------- KI-Analyse ----------
-const AI_KEY = "ledger:aiKey", AI_MODEL = "ledger:aiModel";
 function aiSummary() {
   const L = getFilteredTrades(), st = computeStats(L), by = (fn) => computeBreakdownBy(L, fn).map((r) => ({ name: r.key, trades: r.count, pnl: Math.round(r.pnl), winRate: Math.round(r.wins / r.count * 100) }));
   const wd = by((x) => currentWeekdayNames()[new Date(x.date + "T00:00:00").getDay()]);
@@ -2979,30 +2978,73 @@ function aiSummary() {
     byTiming: by((x) => x.timing || "-"), byWeekday: wd, byEntryModel: by((x) => x.entryModel || "-"), byTradeType: by((x) => x.tradeType || "-"), byPsychology: by((x) => (x.psychology || []).join(" | ") || "-"), byMistake: computeMistakeBreakdown(L).map((m) => ({ name: m.key, count: m.count, pnl: Math.round(m.pnl) })),
     byAccount: by((x) => accountName(x.account || "")), last60: getSortedForTable(L).slice(0, 60).map((x) => ({ d: x.date, t: x.entryTime, s: x.symbol, dir: x.direction, pnl: x.pnl, rr: resolveRRActual(x), partialRR: x.partialRR, mae: x.maeR, mfe: x.mfeR, timing: x.timing, model: x.entryModel, psych: (x.psychology || []).join("/"), mistakes: (x.mistakes || []).join("/"), notes: (x.notes || "").slice(0, 120) })) });
 }
+const AI_PROVIDERS = {
+  gemini: { name: "Google Gemini (gratis)", model: "gemini-2.5-flash", key: true, hint: "aistudio.google.com → Get API key" },
+  groq: { name: "Groq (gratis)", model: "llama-3.3-70b-versatile", key: true, hint: "console.groq.com → API Keys" },
+  openrouter: { name: "OpenRouter (gratis-Modelle)", model: "meta-llama/llama-3.3-70b-instruct:free", key: true, hint: "openrouter.ai → Keys" },
+  ollama: { name: "Ollama (lokal, gratis)", model: "llama3.1", key: false, hint: "ollama.com, Start mit OLLAMA_ORIGINS=* ollama serve" },
+  anthropic: { name: "Anthropic Claude (kostenpflichtig)", model: "claude-sonnet-5-5", key: true, hint: "console.anthropic.com → API Keys" },
+};
+function aiGet(prov, what) { try { return localStorage.getItem("ledger:ai:" + prov + ":" + what) || ""; } catch (e) { return ""; } }
+function aiProv() { try { const v = localStorage.getItem("ledger:aiProv"); return AI_PROVIDERS[v] ? v : "gemini"; } catch (e) { return "gemini"; } }
 function openAI() {
-  const en = lang === "en", key = localStorage.getItem(AI_KEY) || "", model = localStorage.getItem(AI_MODEL) || "claude-sonnet-5-5";
+  const en = lang === "en", prov = aiProv();
   document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:560px">' +
     '<div class="modal-head-sticky"><h2 class="modal-title serif">' + (en ? "AI analysis" : "KI-Analyse") + '</h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
-    '<div style="padding:16px 24px"><p class="hint" style="margin:0 0 10px">' + (en ? "Sends your current filtered statistics and the last 60 trades to the Anthropic API with your own key. The key stays only in this browser (not synced). Each analysis costs a few cents." : "Sendet deine aktuell gefilterten Statistiken und die letzten 60 Trades mit deinem eigenen API-Key an die Anthropic-API. Der Key bleibt nur in diesem Browser (wird nicht gesynct). Jede Analyse kostet wenige Cent.") + '</p>' +
-    '<div class="field"><label>Anthropic API Key</label><input type="password" id="aiKey" value="' + esc(key) + '" placeholder="sk-ant-..." /></div>' +
-    '<div class="field"><label>Modell</label><input id="aiModel" value="' + esc(model) + '" /></div>' +
+    '<div style="padding:16px 24px"><p class="hint" style="margin:0 0 10px">' + (en ? "Sends your current filtered statistics and the last 60 trades to the chosen AI provider with your own key. The key stays only in this browser (not synced). Free cloud tiers may use inputs to improve their models; Ollama keeps everything on your PC." : "Sendet deine aktuell gefilterten Statistiken und die letzten 60 Trades mit deinem eigenen Key an den gewählten KI-Anbieter. Der Key bleibt nur in diesem Browser (wird nicht gesynct). Kostenlose Cloud-Angebote dürfen Eingaben teils zur Modellverbesserung nutzen; bei Ollama bleibt alles auf deinem PC.") + '</p>' +
+    '<div class="field"><label>' + (en ? "Provider" : "Anbieter") + '</label><select id="aiProv" onchange="aiSwitch(this.value)">' + Object.keys(AI_PROVIDERS).map((k) => '<option value="' + k + '"' + (k === prov ? ' selected' : '') + '>' + AI_PROVIDERS[k].name + '</option>').join("") + '</select></div>' +
+    '<div class="field" id="aiKeyWrap"><label>API Key <span id="aiHint" style="color:var(--text-faint)"></span></label><input type="password" id="aiKey" /></div>' +
+    '<div class="field"><label>Modell</label><input id="aiModel" /></div>' +
     '<div class="field"><label>' + (en ? "Question (optional)" : "Frage (optional)") + '</label><textarea id="aiQ" rows="2" placeholder="' + (en ? "e.g. When should I stop trading? Which setups should I drop?" : "z.B. Wann sollte ich aufhören zu traden? Welche Setups streichen?") + '"></textarea></div>' +
     '<button class="btn btn-primary" id="aiGo" style="width:100%;justify-content:center" onclick="runAI()">' + (en ? "Analyze" : "Analysieren") + '</button>' +
     '<div id="aiOut" style="margin-top:14px;font-size:13px;color:var(--text-secondary);white-space:pre-wrap;line-height:1.55"></div></div></div></div>';
+  aiSwitch(prov, true);
+}
+function aiSwitch(prov, init) {
+  if (!init) { const old = aiProv(); try { localStorage.setItem("ledger:ai:" + old + ":key", document.getElementById("aiKey").value.trim()); localStorage.setItem("ledger:ai:" + old + ":model", document.getElementById("aiModel").value.trim()); } catch (e) {} }
+  try { localStorage.setItem("ledger:aiProv", prov); } catch (e) {}
+  const P = AI_PROVIDERS[prov];
+  document.getElementById("aiKey").value = aiGet(prov, "key");
+  document.getElementById("aiModel").value = aiGet(prov, "model") || P.model;
+  document.getElementById("aiKeyWrap").style.display = P.key ? "" : "none";
+  document.getElementById("aiHint").textContent = "(" + P.hint + ")";
+}
+async function aiCall(prov, key, model, system, user) {
+  const oa = (url, extra) => fetch(url, { method: "POST", headers: Object.assign({ "content-type": "application/json", Authorization: "Bearer " + key }, extra || {}),
+    body: JSON.stringify({ model: model, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 1500 }) }).then((r) => r.json().then((d) => { if (!r.ok) throw new Error((d.error && (d.error.message || d.error)) || ("HTTP " + r.status)); return (d.choices[0].message.content || ""); }));
+  if (prov === "groq") return oa("https://api.groq.com/openai/v1/chat/completions");
+  if (prov === "openrouter") return oa("https://openrouter.ai/api/v1/chat/completions");
+  if (prov === "gemini") {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }] }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error((d.error && d.error.message) || ("HTTP " + r.status));
+    const c = d.candidates && d.candidates[0];
+    return c && c.content ? c.content.parts.map((x) => x.text || "").join("") : "(leer / empty)";
+  }
+  if (prov === "ollama") {
+    const r = await fetch("http://localhost:11434/api/chat", { method: "POST", body: JSON.stringify({ model: model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    return d.message.content;
+  }
+  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+    body: JSON.stringify({ model: model, max_tokens: 1500, system: system, messages: [{ role: "user", content: user }] }) });
+  const d = await r.json();
+  if (!r.ok) throw new Error((d.error && d.error.message) || ("HTTP " + r.status));
+  return (d.content || []).map((c) => c.text || "").join("");
 }
 async function runAI() {
-  const key = document.getElementById("aiKey").value.trim(), model = document.getElementById("aiModel").value.trim(), q = document.getElementById("aiQ").value.trim(), out = document.getElementById("aiOut"), en = lang === "en";
-  if (!key) { out.textContent = en ? "Please enter an API key." : "Bitte API-Key eintragen."; return; }
-  try { localStorage.setItem(AI_KEY, key); localStorage.setItem(AI_MODEL, model); } catch (e) {}
+  const prov = document.getElementById("aiProv").value, P = AI_PROVIDERS[prov], key = document.getElementById("aiKey").value.trim(), model = document.getElementById("aiModel").value.trim() || P.model,
+    q = document.getElementById("aiQ").value.trim(), out = document.getElementById("aiOut"), en = lang === "en";
+  if (P.key && !key) { out.textContent = en ? "Please enter an API key." : "Bitte API-Key eintragen."; return; }
+  try { localStorage.setItem("ledger:aiProv", prov); localStorage.setItem("ledger:ai:" + prov + ":key", key); localStorage.setItem("ledger:ai:" + prov + ":model", model); } catch (e) {}
   if (!getFilteredTrades().length) { out.textContent = en ? "No trades in the current filter." : "Keine Trades im aktuellen Filter."; return; }
   const btn = document.getElementById("aiGo"); btn.disabled = true; out.textContent = en ? "Analyzing…" : "Analysiere…";
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-      body: JSON.stringify({ model: model, max_tokens: 1500, system: (en ? "You are a trading performance coach. Analyze the trader's journal data. Be concrete, use the numbers, name the 3 biggest leaks and the 3 strongest edges, and give specific rules to follow. Answer in English, concise." : "Du bist ein Trading-Performance-Coach. Analysiere die Journal-Daten des Traders. Sei konkret, nutze die Zahlen, nenne die 3 größten Schwachstellen und die 3 stärksten Stärken und gib konkrete Regeln. Antworte auf Deutsch, knapp. MAE = Minus im Trade, MFE = Höchstgewinn im Trade, in R."), messages: [{ role: "user", content: (q ? q + "\n\n" : "") + aiSummary() }] }) });
-    const data = await res.json();
-    if (!res.ok) throw new Error((data.error && data.error.message) || ("HTTP " + res.status));
-    out.textContent = (data.content || []).map((c) => c.text || "").join("");
-  } catch (e) { out.textContent = (en ? "Error: " : "Fehler: ") + e.message; }
+  const system = en ? "You are a trading performance coach. Analyze the trader's journal data. Be concrete, use the numbers, name the 3 biggest leaks and the 3 strongest edges, and give specific rules to follow. Answer in English, concise. MAE = drawdown during the trade, MFE = peak profit, in R."
+    : "Du bist ein Trading-Performance-Coach. Analysiere die Journal-Daten des Traders. Sei konkret, nutze die Zahlen, nenne die 3 größten Schwachstellen und die 3 stärksten Stärken und gib konkrete Regeln. Antworte auf Deutsch, knapp. MAE = Minus im Trade, MFE = Höchstgewinn im Trade, in R.";
+  try { out.textContent = await aiCall(prov, key, model, system, (q ? q + "\n\n" : "") + aiSummary()); }
+  catch (e) { out.textContent = (en ? "Error: " : "Fehler: ") + (e.message === "Failed to fetch" ? (prov === "ollama" ? (en ? "Ollama not reachable. Start it with OLLAMA_ORIGINS=* ollama serve" : "Ollama nicht erreichbar. Starte es mit OLLAMA_ORIGINS=* ollama serve") : (en ? "connection failed" : "Verbindung fehlgeschlagen")) : e.message); }
   btn.disabled = false;
 }
 
