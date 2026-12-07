@@ -497,7 +497,7 @@ function accountsCardHTML() {
   return '<div class="card" id="acctCard" style="margin-bottom:24px">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">' +
       '<div class="card-title serif" style="margin:0">' + (lang === "en" ? "Accounts overview" : "Konten-Übersicht") + '</div>' +
-      '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>' +
+      '</div>' +
     (showTotal ? '<div style="display:flex;flex-wrap:wrap;gap:20px;padding:10px 0 6px;border-bottom:1px solid var(--border)">' +
       item(lang === "en" ? "Accounts" : "Konten", String(snaps.length)) +
       item(lang === "en" ? "Balance Σ" : "Kontostand Σ", fmtMoney(totBal)) +
@@ -516,9 +516,7 @@ function accountsCardHTML() {
             (meta ? ' <span style="font-size:10px;color:var(--text-faint)">' + esc(meta) + '</span>' : '') +
             (!a.fromMt5 ? ' <span style="font-size:10px;color:var(--text-faint)">' + (lang === "en" ? "(manual / trades)" : "(manuell / Trades)") + '</span>' : '') +
           '</div>' +
-          '<span style="display:flex;gap:6px">' +
-            (a.prop ? '<button class="chart-link" onclick="openRules(\'' + esc(a.id) + '\')">' + (lang === "en" ? "Rules" : "Regeln") + '</button>' : '<button class="chart-link" onclick="openRules(\'' + esc(a.id) + '\')">' + (lang === "en" ? "Settings" : "Einstellungen") + '</button>') +
-          '</span></div>' +
+          '</div>' +
         '<div style="display:flex;flex-wrap:wrap;gap:20px">' +
           item(lang === "en" ? "Balance" : "Kontostand", isFinite(a.balance) ? fmtMoney(a.balance) : "—") +
           item("Equity", isFinite(a.equity) ? fmtMoney(a.equity) : "—") +
@@ -560,16 +558,19 @@ async function syncPull() {
     const merged = mergeState(localState(), Object.assign({}, base, incoming));
     // Timing aus MT5 nachtragen, ohne manuelle Eingaben zu überschreiben
     const byId = new Map(mt5.map((m) => [m.id, m]));
-    const FILL = ["timing", "entryTime", "rrPlanned", "rrActual", "riskAmount", "riskPct", "closeTime", "durationSec", "partials", "slPrice", "tpPrice", "commission"];
+    const FILL = ["timing", "entryTime", "rrPlanned", "rrActual", "riskAmount", "riskPct", "closeTime", "durationSec", "partials", "slPrice", "tpPrice", "commission", "partialRR", "mfe", "mae", "mfeR", "maeR"];
+    const OVER = FILL.filter((k) => k !== "timing" && k !== "entryTime" && k !== "closeTime"), force = forceFill; forceFill = false;
     merged.trades = merged.trades.map((tr) => {
       const m = byId.get(tr.id);
       if (!m) return tr;
       let o = null;
       FILL.forEach((k) => { if ((tr[k] === "" || tr[k] == null) && m[k] !== "" && m[k] != null) { o = o || Object.assign({}, tr); o[k] = m[k]; } });
+      if (force) OVER.forEach((k) => { if (m[k] !== "" && m[k] != null && String((o || tr)[k]) !== String(m[k])) { o = o || Object.assign({}, tr); o[k] = m[k]; o.u = Date.now(); } });
       return o || tr;
     });
     applyState(merged);
     if (ensureSettings()) refreshView();
+    if (applyCopies()) { saveTradesLocalOnly(); saveMeta(); refreshView(); scheduleSync(); }
     if (!remote || stable(remote) !== stable(merged)) {
       await gistApi("PATCH", "/" + syncGistId, { files: {
         "ledger-state.json": { content: JSON.stringify(merged) },
@@ -768,7 +769,9 @@ function openSettings() {
     '<div style="margin:16px 0;padding:12px;border:1px solid var(--border);border-radius:8px">' +
       '<div class="stat-label" style="margin-bottom:8px">Konten &amp; Einführung</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
-        '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); addAccount()">' + (lang === "en" ? "+ Add account" : "+ Konto hinzufügen") + '</button>' +
+        '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); openAccounts()">' + (lang === "en" ? "Manage accounts" : "Konten verwalten") + '</button>' +
+        '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); openHome()">' + (lang === "en" ? "Main page layout" : "Hauptseite anpassen") + '</button>' +
+        '<button class="btn btn-outline" style="font-size:12px" onclick="forceMt5()">' + (lang === "en" ? "Reload MT5 fields" : "MT5-Felder neu laden") + '</button>' +
         '<button class="btn btn-outline" style="font-size:12px" onclick="closeTradeDetail(); showWelcome()">' + (lang === "en" ? "Show welcome / templates" : "Willkommen / Vorlagen zeigen") + '</button>' +
       '</div></div>' +
     '<div style="margin:16px 0;padding:12px;border:1px solid rgba(251,113,133,0.35);border-radius:8px">' +
@@ -789,6 +792,7 @@ function readSettingsForm() {
     next["label_" + k] = v === defaultHeading(k) ? "" : v;
   });
   next.symbol = next.symbol.toUpperCase();
+  next.homeHidden = cleanText(cfg("homeHidden")).trim();
   next.hidden = HIDEABLE.filter((h) => !document.getElementById("show_" + h[0]).checked).map((h) => h[0]).join("\n");
   return next;
 }
@@ -1009,7 +1013,7 @@ function emptyTrade() {
     entryPrice: "", exitPrice: "", positionSize: "", riskAmount: "", commission: "", grade: "",
     rrPlanned: "", rrActual: "", pnl: "",
     planFollowed: "", mistakes: [],
-    confluences: [], psychology: [], psychologyNotes: "", chartUrl: "", notes: "", slPrice: "", tpPrice: "", closeTime: "", durationSec: "", partials: "", riskPct: "",
+    confluences: [], psychology: [], psychologyNotes: "", chartUrl: "", notes: "", slPrice: "", tpPrice: "", closeTime: "", durationSec: "", partials: "", riskPct: "", partialRR: "", mfe: "", mae: "", mfeR: "", maeR: "",
   };
 }
 function parseRValue(v) {
@@ -1080,17 +1084,18 @@ function setSortColumn(col) {
   else { sortColumn = col; sortDir = "desc"; }
   renderContent();
 }
+function tradeStamp(x) { return (x.date || "") + " " + (/^\d{2}:\d{2}/.test(x.entryTime || "") ? x.entryTime.slice(0, 5) : "00:00"); }
 function getSortedForTable(list) {
   const factor = sortDir === "asc" ? 1 : -1;
+  const cmp = (p, q) => (p < q ? -1 : p > q ? 1 : 0);
   return [...list].sort((a, b) => {
-    let av, bv;
-    if (sortColumn === "symbol") { av = a.symbol || ""; bv = b.symbol || ""; }
-    else if (sortColumn === "rr") { av = parseRValue(resolveRRActual(a)) || 0; bv = parseRValue(resolveRRActual(b)) || 0; }
-    else if (sortColumn === "pnl") { av = a.pnl; bv = b.pnl; }
-    else { av = a.date; bv = b.date; }
-    if (av < bv) return -1 * factor;
-    if (av > bv) return 1 * factor;
-    return 0;
+    let c = 0;
+    if (sortColumn === "symbol") c = cmp(a.symbol || "", b.symbol || "");
+    else if (sortColumn === "rr") c = cmp(parseRValue(resolveRRActual(a)) || 0, parseRValue(resolveRRActual(b)) || 0);
+    else if (sortColumn === "pnl") c = cmp(a.pnl, b.pnl);
+    if (!c) c = cmp(tradeStamp(a), tradeStamp(b));
+    if (!c) c = cmp(String(a.id), String(b.id));
+    return c * factor;
   });
 }
 function sortArrow(col) {
@@ -1232,6 +1237,9 @@ function renderHeader() {
           '<button class="toggle-btn' + (lang === "de" ? " active-amber" : "") + '" style="padding:8px 12px" onclick="setLang(\'de\')">DE</button>' +
           '<button class="toggle-btn' + (lang === "en" ? " active-amber" : "") + '" style="padding:8px 12px" onclick="setLang(\'en\')">EN</button>' +
         '</div>' +
+ '<button class="btn-icon" title="Konten" onclick="openAccounts()" style="font-size:11px">Konten</button>' +
+        '<button class="btn-icon" title="Hauptseite" onclick="openHome()" style="font-size:12px">▦</button>' +
+        '<button class="btn-icon" title="KI" onclick="openAI()" style="font-size:11px">KI</button>' +
         '<input type="file" id="importFile" accept=".json" style="display:none" onchange="handleImportFile(event)" />' +
         '<button class="btn-icon" title="' + t("importTitle") + '" onclick="document.getElementById(\'importFile\').click()">' + icon("upload", 16) + '</button>' +
         '<button class="btn-icon" title="' + t("exportTitle") + '" onclick="handleExport()">' + icon("download", 16) + '</button>' +
@@ -1261,8 +1269,7 @@ function renderFilterBar() {
     '<div class="filter-bar" id="filterBarInner">' +
       '<div class="filter-group"><label>Konto</label><select id="fAccount" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="-">Manuell</option>' +
         accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + (isPropAccount(a) ? " · PROP" : "") + '</option>').join("") + '</select> ' +
-        '<button class="btn-icon" style="padding:5px 8px" title="' + (lang === "en" ? "Add account" : "Konto hinzufügen") + '" onclick="addAccount()">' + icon("plus", 12) + '</button>' +
-        '<button class="btn-icon" style="padding:5px 8px" title="Konto benennen" onclick="renameAccount()">' + icon("pencil", 12) + '</button></div>' +
+        '</div>' +
       '<div class="filter-group"><label>Status</label><select id="fOpen" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="1">' + (lang === "en" ? "Incomplete" : "Unvollständig") + '</option></select></div>' +
       '<div class="filter-group"><label>' + t("fDateRange") + '</label><select id="fDateRange" onchange="onFilterChange()">' +
         '<option value="all">' + t("fAlle") + '</option>' +
@@ -1502,7 +1509,7 @@ function tradeRow(tr) {
   return '<tr onclick="openTradeDetail(\'' + tr.id + '\')">' +
     '<td class="mono" style="color:var(--text-secondary)">' + fmtDate(tr.date) + '</td>' +
     '<td style="color:var(--text-muted);font-size:12px">' + (tr.timing || "—") + '</td>' +
-    '<td>' + esc(tr.symbol) + (tr.account ? '<div style="font-size:10px;color:var(--text-faint)">' + esc(accountName(tr.account)) + '</div>' : '') + (isIncomplete(tr) ? '<span class="badge" style="color:var(--amber);border-color:var(--amber-dim)">' + (lang === "en" ? "incomplete" : "unvollständig") + '</span>' : '') + '</td>' +
+    '<td>' + esc(tr.symbol) + (tr.account ? '<div style="font-size:10px;color:var(--text-faint)">' + esc(accountName(tr.account)) + '</div>' : '') + (tr.copyOf ? '<span class="badge badge-neutral">Copy</span> ' : '') + (isIncomplete(tr) ? '<span class="badge" style="color:var(--amber);border-color:var(--amber-dim)">' + (lang === "en" ? "incomplete" : "unvollständig") + '</span>' : '') + '</td>' +
     '<td><span class="' + dirClass + '" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">' + dirIcon + dirLabel + '</span></td>' +
     '<td class="truncate" style="color:var(--text-muted);font-size:12px" title="' + esc((tr.confluences||[]).join(", ")) + '">' + typeTag + (esc((tr.confluences||[]).join(", ")) || '<span style="color:#44403c">—</span>') + '</td>' +
     '<td class="mono" style="font-size:12px;font-weight:600">' + displayRRCell(tr) + '</td>' +
@@ -2222,6 +2229,9 @@ function buildTradeDetailHTML(tr) {
   html += detailRow(lang === "en" ? "Entry time" : "Einstiegszeit", tr.entryTime);
   html += detailRow(lang === "en" ? "Hold time" : "Haltedauer", fmtDur(tr.durationSec));
   html += detailRow("Partials", tr.partials === "" || tr.partials == null ? "" : String(tr.partials));
+  html += detailRow(lang === "en" ? "Partials taken at" : "Partials bei", tr.partialRR);
+  html += detailRow("MFE", tr.mfe === "" || tr.mfe == null ? "" : fmtMoney(tr.mfe) + (tr.mfeR ? " (" + tr.mfeR + ")" : ""));
+  html += detailRow("MAE", tr.mae === "" || tr.mae == null ? "" : "-" + fmtMoney(tr.mae).replace("$", "$") + (tr.maeR ? " (" + tr.maeR + ")" : ""));
   html += detailRow("Stop Loss", tr.slPrice);
   html += detailRow("Take Profit", tr.tpPrice);
   html += detailRow(lang === "en" ? "Risk %" : "Risiko %", tr.riskPct === "" || tr.riskPct == null ? "" : Number(tr.riskPct).toFixed(2) + "%");
@@ -2415,7 +2425,7 @@ function csvEscape(v) {
 }
 function handleExportCsv() {
   const cols = ["account","commission","grade","closeTime","durationSec","partials","slPrice","tpPrice","riskPct","date","timing","symbol","direction","tradeType","entryModel","dailyCyclePlanned","dailyCycleActual",
-    "entryPrice","exitPrice","positionSize","riskAmount","rrPlanned","rrActual","pnl","planFollowed",
+    "entryPrice","exitPrice","positionSize","riskAmount","rrPlanned","rrActual","partialRR","mfe","mae","pnl","planFollowed",
     "mistakes","confluences","psychology","psychologyNotes","chartUrl","notes"];
   const rows = [cols.join(",")];
   const extra = customFields();
@@ -2472,7 +2482,7 @@ function customBreakdowns() {
   const list = getFilteredTrades();
   return customFields().filter((f) => f.options.length).map((f) => {
     const rows = computeBreakdownBy(list, (tr) => (tr.custom || {})[f.name] || "—").filter((r) => r.key !== "—");
-    return rows.length ? '<div class="card" style="margin-bottom:16px"><div class="card-title serif">' + esc(f.name) + '</div>' + rows.map((r) => breakdownRow(r, false, maxAbsOf(rows))).join("") + '</div>' : "";
+    return rows.length ? '<div class="card" data-sec="custom" style="margin-bottom:16px"><div class="card-title serif">' + esc(f.name) + '</div>' + rows.map((r) => breakdownRow(r, false, maxAbsOf(rows))).join("") + '</div>' : "";
   }).join("");
 }
 function fCustom(i, value) { currentFormData.custom = Object.assign({}, currentFormData.custom, { [customFields()[i].name]: value }); }
@@ -2494,6 +2504,7 @@ function decorateForm(target) {
 const baseRenderContent = renderContent, baseRenderFilterBar = renderFilterBar, baseOpenForm = openTradeForm, baseDuplicate = duplicateTrade, baseOpenDetail = openTradeDetail;
 renderContent = function () {
   baseRenderContent();
+  postRender();
   const log = document.querySelector("#content table");
   if (log) log.closest(".card").insertAdjacentHTML("beforebegin", heatmapHTML() + psychHTML() + customBreakdowns());
   const row = document.querySelector("#content .stats-row");
@@ -2501,9 +2512,15 @@ renderContent = function () {
     const withDur = getFilteredTrades().filter((x) => Number(x.durationSec) > 0), part = getFilteredTrades().filter((x) => Number(x.partials) > 0).length;
     if (withDur.length) row.insertAdjacentHTML("beforeend", statCard(lang === "en" ? "Avg hold time" : "Ø Haltedauer", fmtDur(withDur.reduce((x, y) => x + Number(y.durationSec), 0) / withDur.length)));
     if (part) row.insertAdjacentHTML("beforeend", statCard("Partials", part + " " + t("statTrades")));
+    const L = getFilteredTrades(), avg = (a) => a.reduce((x, y) => x + y, 0) / a.length, rv = (k) => L.map((x) => parseRValue(x[k])).filter(isFinite);
+    const pr = [].concat(...L.map((x) => (String(x.partialRR || "").match(/-?\d+(?:\.\d+)?(?=R)/g) || []).map(Number)));
+    if (pr.length) row.insertAdjacentHTML("beforeend", statCard(lang === "en" ? "Avg partial at" : "Ø Partial bei", avg(pr).toFixed(2) + "R", pr.length + " Partials"));
+    if (rv("maeR").length) row.insertAdjacentHTML("beforeend", statCard("Ø MAE", avg(rv("maeR")).toFixed(2) + "R", lang === "en" ? "avg drawdown in trade" : "Ø Minus im Trade", "neg"));
+    if (rv("mfeR").length) row.insertAdjacentHTML("beforeend", statCard("Ø MFE", avg(rv("mfeR")).toFixed(2) + "R", lang === "en" ? "avg peak profit" : "Ø Höchstgewinn", "pos"));
     row.insertAdjacentHTML("afterend", accountsCardHTML() + propCardHTML());
   }
   applyVisibility();
+  applyHome();
 };
 function extraFilterDefs() {
   const d = [], add = (id, label, opts) => { if (!isHidden(id) && opts.length) d.push({ id: id, label: label, opts: opts }); };
@@ -2565,7 +2582,7 @@ function ensureSettings() {
   return true;
 }
 function applyPreset(id) {
-  settings = Object.assign({}, PRESETS.find((p) => p[0] === id)[3]);
+  settings = Object.assign({}, PRESETS.find((p) => p[0] === id)[3], { homeHidden: cfg("homeHidden") });
   storeSettings(); applySettings();
   try { localStorage.setItem("ledger:welcomed", "1"); } catch (e) {}
   touch("settings"); closeTradeDetail(); refreshView();
@@ -2615,15 +2632,15 @@ function propCardHTML() {
     const anyAccounts = allIds.length > 0;
     if (!anyAccounts) {
       return '<div class="card" id="propCard" style="margin-bottom:24px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div class="card-title serif" style="margin:0">Prop-Firm-Regeln</div>' +
-        '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>' +
+        '</div>' +
         '<p class="hint">' + (lang === "en"
-          ? "Mark an account as Prop in its settings to track daily loss / max DD / profit target here."
-          : "Markiere ein Konto in den Einstellungen als Prop, um hier Tagesverlust / Max-DD / Profit-Ziel zu tracken.") + '</p></div>';
+          ? "Mark an account as Prop in the Accounts window (top right) to track daily loss / max DD / profit target here."
+          : "Markiere ein Konto im Fenster „Konten“ (oben) als Prop, um hier Tagesverlust / Max-DD / Profit-Ziel zu tracken.") + '</p></div>';
     }
     return ""; // es gibt Konten, aber keines ist Prop → Karte weglassen
   }
   const head = '<div class="card" id="propCard" style="margin-bottom:24px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div class="card-title serif" style="margin:0">Prop-Firm-Regeln</div>' +
-    '<button class="chart-link" onclick="addAccount()">' + (lang === "en" ? "+ Account" : "+ Konto") + '</button></div>';
+    '</div>';
   return head + ids.map((id) => {
     const r = getRules(id), trs = trades.filter((x) => String(x.account || "") === id), info = accountInfo.find((a) => String(a.login) === id);
     const size = Number(r.size) || (info ? Number(info.deposits) : 0), has = size > 0 && (r.target || r.daily || r.max);
@@ -2637,8 +2654,7 @@ function propCardHTML() {
     }
     return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:13px">' + esc(accountName(id)) +
       ' <span class="badge" style="background:rgba(212,165,52,0.2);color:var(--amber);border-color:rgba(212,165,52,0.45)">PROP</span></span>' +
-      '<span style="display:flex;gap:6px"><button class="chart-link" onclick="openRules(\'' + esc(id) + '\')">' + (has ? "Regeln" : "Regeln festlegen") + '</button>' +
-      '<button class="chart-link" onclick="removeAccount(\'' + esc(id) + '\')" title="Entfernen">✕</button></span></div>' + body + '</div>';
+      '</div>' + body + '</div>';
   }).join("") + '<p class="hint">Näherung: Tagesverlust und Gesamtverlust nutzen Equity aus MT5 bzw. geschlossene Trades; die Regeln deiner Firma können abweichen.</p></div>';
 }
 function openRules(id) {
@@ -2696,7 +2712,7 @@ function heatmapHTML() {
   });
   const all = Object.values(cells).sort((a, b) => b.pnl - a.pnl), best = all[0], worst = all[all.length - 1];
   const name = (c) => currentWeekdayNames()[c.wd].slice(0, 2) + " " + c.h + ":00";
-  return '<div class="card" style="margin-bottom:24px"><div class="card-title serif">Heatmap: Wochentag × Uhrzeit</div>' +
+  return '<div class="card" data-sec="heatmap" style="margin-bottom:24px"><div class="card-title serif">Heatmap: Wochentag × Uhrzeit</div>' +
     '<div class="hint" style="margin:-8px 0 10px">Nach Einstiegszeit (Wiener Zeit), Summe P&L je Feld.</div>' +
     '<div style="overflow-x:auto"><div class="heat" style="grid-template-columns:34px repeat(' + n + ',minmax(34px,1fr))">' + g + '</div></div>' +
     '<div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:12px;font-size:12px"><span><span style="color:var(--text-muted)">Beste Zeit</span> ' + name(best) + ' <span class="mono tone-pos">' + fmtMoney(best.pnl) + '</span></span>' +
@@ -2708,7 +2724,7 @@ function psychHTML() {
   if (!rows.length) return "";
   const costly = rows.filter((r) => EMOTION_TONE[r.key] === "neg" && r.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 3);
   const bestRow = rows.find((r) => r.pnl > 0);
-  return '<div class="card" style="margin-bottom:24px"><div class="card-title serif">Auswertung: ' + esc(t("fieldPsych")) + '</div>' +
+  return '<div class="card" data-sec="psych" style="margin-bottom:24px"><div class="card-title serif">Auswertung: ' + esc(t("fieldPsych")) + '</div>' +
     rows.map((s) => breakdownRow(s, false, maxAbsOf(rows))).join("") +
     '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary)">' +
     costly.map((r) => '<div style="color:var(--rose)">' + esc(r.key) + ' kostet dich ' + fmtMoney(-r.pnl) + ' (' + r.count + ' Trades)</div>').join("") +
@@ -2785,6 +2801,211 @@ function printReport() {
   w.document.close();
 }
 
+// ================= Patch 13 =================
+let forceFill = false;
+function forceMt5() { forceFill = true; closeTradeDetail(); syncPull(); }
+
+// ---------- Hauptseite anpassen ----------
+const HOME_SECTIONS = [["filters","Filterleiste","Filter bar"],["stats","Kennzahlen","Key stats"],["accounts","Konten-Übersicht","Accounts overview"],["prop","Prop-Firm-Regeln","Prop firm rules"],
+  ["equity","Equity Curve","Equity curve"],["rhist","R-Multiple Verteilung","R-multiple distribution"],["winloss","Win/Loss Verteilung","Win/loss distribution"],["longshort","Long vs. Short","Long vs. short"],
+  ["drawdown","Drawdown-Verlauf","Drawdown"],["profit","Profit % nach Zeitraum","Profit % by period"],["goals","Ziele","Goals"],["calendar","Kalender","Calendar"],["weekday","Nach Wochentag","By weekday"],
+  ["timing","Nach Timing","By timing"],["mistakes","Teuerste Fehler","Costliest mistakes"],["tradeType","Nach Trade-Typ","By trade type"],["entryModel","Nach Entry Model","By entry model"],
+  ["cycleActual","Nach Daily Cycle","By daily cycle"],["grade","Nach Ausführungs-Note","By execution grade"],["heatmap","Heatmap","Heatmap"],["psych","Auswertung Psychologie","Psychology analysis"],
+  ["custom","Eigene Felder","Custom fields"],["log","Trade Log","Trade log"]];
+function homeHidden() { return lines(cfg("homeHidden")); }
+function openHome() {
+  const hid = homeHidden();
+  document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:420px">' +
+    '<div class="modal-head-sticky"><h2 class="modal-title serif">' + (lang === "en" ? "Main page" : "Hauptseite anpassen") + '</h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
+    '<div style="padding:16px 24px"><p class="hint" style="margin:0 0 10px">' + (lang === "en" ? "Choose what is shown on the main page." : "Wähle, was auf der Hauptseite angezeigt wird.") + '</p>' +
+    HOME_SECTIONS.map((h) => '<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary);padding:3px 0"><input type="checkbox" style="width:auto" data-home="' + h[0] + '"' + (hid.includes(h[0]) ? '' : ' checked') + ' />' + (lang === "en" ? h[2] : h[1]) + '</label>').join("") +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn btn-primary" style="flex:1;justify-content:center" onclick="saveHome()">' + t("btnSave") + '</button>' +
+    '<button class="btn btn-outline" onclick="document.querySelectorAll(\'[data-home]\').forEach(function(e){e.checked=true})">' + (lang === "en" ? "All" : "Alle") + '</button></div></div></div></div>';
+}
+function saveHome() {
+  const off = Array.from(document.querySelectorAll("[data-home]")).filter((e) => !e.checked).map((e) => e.getAttribute("data-home")).join("\n");
+  if (!settings) settings = Object.assign({}, trades.length ? LEGACY_SETTINGS : DEFAULT_SETTINGS);
+  settings = Object.assign({}, settings, { homeHidden: off });
+  storeSettings(); touch("settings"); closeTradeDetail(); refreshView();
+}
+function applyHome() {
+  const hid = homeHidden(), card = (el) => el && el.closest ? el.closest(".card") || el : el;
+  const set = (el, key) => { if (el) el.style.display = hid.includes(key) ? "none" : ""; };
+  const fb = document.getElementById("filterBar"); if (fb) fb.style.display = hid.includes("filters") ? "none" : "";
+  set(document.querySelector("#content .stats-row"), "stats"); set(document.getElementById("acctCard"), "accounts"); set(document.getElementById("propCard"), "prop");
+  set(document.getElementById("calendarCard"), "calendar");
+  document.querySelectorAll("#content [data-sec]").forEach((el) => set(el, el.getAttribute("data-sec")));
+  const map = [["equity", "equityTitle"], ["rhist", "rHistTitle"], ["winloss", "winLossTitle"], ["longshort", "longShortTitle"], ["drawdown", "drawdownTitle"], ["profit", "profitTitle"], ["goals", "goalsTitle"],
+    ["timing", "timingTitle"], ["mistakes", "mistakesTitle"], ["tradeType", "tradeTypeTitle"], ["entryModel", "entryModelTitle"], ["cycleActual", "cycleActualTitle"], ["grade", "gradeTitle"]];
+  document.querySelectorAll("#content .card").forEach((c) => {
+    const ti = c.querySelector(".card-title"), txt = ti ? ti.textContent.trim() : "";
+    map.forEach((m) => { if (txt === t(m[1])) set(c, m[0]); });
+    if (c.querySelector("table")) set(c, "log");
+  });
+}
+
+// ---------- Wochentag: Zeitraum + Klick auf Tag ----------
+let wdRange = (function () { try { return localStorage.getItem("ledger:wdRange") || "all"; } catch (e) { return "all"; } })();
+const WD_RANGES = [["all", "Alles", "All"], ["week", "Aktuelle Woche", "This week"], ["2w", "Letzte 2 Wochen", "Last 2 weeks"], ["4w", "Letzte 4 Wochen", "Last 4 weeks"], ["3m", "Letzte 3 Monate", "Last 3 months"]];
+function wdTrades() {
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  let from = null;
+  if (wdRange === "week") { from = new Date(now); from.setDate(now.getDate() - ((now.getDay() + 6) % 7)); }
+  else if (wdRange === "2w") { from = new Date(now); from.setDate(now.getDate() - 13); }
+  else if (wdRange === "4w") { from = new Date(now); from.setDate(now.getDate() - 27); }
+  else if (wdRange === "3m") { from = new Date(now); from.setDate(now.getDate() - 90); }
+  return getFilteredTrades().filter((x) => !from || new Date(x.date + "T00:00:00") >= from);
+}
+function setWdRange(v) { wdRange = v; try { localStorage.setItem("ledger:wdRange", v); } catch (e) {} renderContent(); }
+function weekdayCardHTML() {
+  const list = wdTrades(), map = {};
+  list.forEach((tr) => { const wd = new Date(tr.date + "T00:00:00").getDay(); (map[wd] = map[wd] || { key: currentWeekdayNames()[wd], count: 0, pnl: 0, wins: 0, wd: wd }); map[wd].count++; map[wd].pnl += tr.pnl; if (tr.pnl > 0) map[wd].wins++; });
+  const rows = WEEKDAY_ORDER.filter((wd) => map[wd]).map((wd) => map[wd]), mx = maxAbsOf(rows);
+  return '<div class="card-title serif" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>' + t("weekdayTitle") + '</span>' +
+    '<select onchange="setWdRange(this.value)" style="font-size:11px;padding:4px 8px">' + WD_RANGES.map((r) => '<option value="' + r[0] + '"' + (r[0] === wdRange ? ' selected' : '') + '>' + (lang === "en" ? r[2] : r[1]) + '</option>').join("") + '</select></div>' +
+    (rows.length ? rows.map((r) => '<div style="cursor:pointer" title="' + (lang === "en" ? "Show trades" : "Trades anzeigen") + '" onclick="openDayTrades(' + r.wd + ')">' + breakdownRow(r, false, mx) + '</div>').join("") : '<p class="hint">' + t("noData") + '</p>');
+}
+function postRender() {
+  const c = Array.from(document.querySelectorAll("#content .card")).find((x) => { const ti = x.querySelector(".card-title"); return ti && ti.textContent.trim() === t("weekdayTitle"); });
+  if (c) { c.innerHTML = weekdayCardHTML(); c.setAttribute("data-sec", "weekday"); }
+}
+function openDayTrades(wd) {
+  const list = getSortedForTable(wdTrades().filter((x) => new Date(x.date + "T00:00:00").getDay() === wd)), sum = list.reduce((a, b) => a + b.pnl, 0);
+  document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:560px">' +
+    '<div class="modal-head-sticky"><h2 class="modal-title serif">' + currentWeekdayNames()[wd] + ' · ' + list.length + ' Trades · <span class="' + (sum >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(sum) + '</span></h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
+    '<div style="padding:8px 16px">' + list.map((x) => '<div class="detail-row" style="cursor:pointer;align-items:center" onclick="openTradeDetail(\'' + x.id + '\')"><span><span class="mono" style="color:var(--text-secondary)">' + fmtDate(x.date) + (x.entryTime ? ' ' + esc(x.entryTime) : '') + '</span> ' + esc(x.symbol) + ' <span class="' + (x.direction === "long" ? "tone-pos" : "tone-neg") + '" style="font-size:11px">' + (x.direction === "long" ? t("long") : t("short")) + '</span>' + (x.account ? ' <span style="font-size:10px;color:var(--text-faint)">' + esc(accountName(x.account)) + '</span>' : '') + '</span>' +
+      '<span class="mono">' + displayRRCell(x) + ' &nbsp; <span class="' + (x.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(x.pnl) + '</span></span></div>').join("") + '</div></div></div>';
+}
+
+// ---------- Konten-Fenster ----------
+let accDraft = [];
+function openAccounts() {
+  accDraft = accountIds().map((id) => ({ id: id, name: meta.accounts[id] || id, r: getRules(id), del: false }));
+  renderAccounts();
+}
+function renderAccounts() {
+  const en = lang === "en", inp = (i, k, label, v) => '<div><label style="font-size:10px;color:var(--text-muted)">' + label + '</label><input type="number" step="any" data-acc="' + i + '" data-k="' + k + '" value="' + esc(v || "") + '" style="width:100%" /></div>';
+  const block = (a, i) => {
+    const r = a.r, others = accDraft.filter((x, j) => j !== i && !x.del);
+    return '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;' + (a.del ? 'opacity:.4' : '') + '">' +
+      '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input data-acc="' + i + '" data-k="name" value="' + esc(a.name) + '" style="flex:1" /><span class="hint" style="margin:0">ID ' + esc(a.id) + '</span>' +
+      '<button class="chart-link" style="color:var(--rose)" onclick="accDel(' + i + ')">' + (a.del ? (en ? "undo" : "zurück") : (en ? "Delete" : "Löschen")) + '</button></div>' +
+      '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" data-acc="' + i + '" data-k="prop"' + (r.prop ? ' checked' : '') + ' /> ' + (en ? "Prop firm account" : "Prop-Firm-Konto") + '</label>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">' + inp(i, "size", en ? "Starting balance" : "Startbalance", r.size) + inp(i, "target", en ? "Profit target %" : "Profit-Ziel %", r.target) +
+        inp(i, "daily", en ? "Max daily loss %" : "Max. Tagesverlust %", r.daily) + inp(i, "max", en ? "Max total loss %" : "Max. Gesamtverlust %", r.max) + '</div>' +
+      '<div style="border-top:1px solid var(--border);padding-top:8px"><label style="font-size:11px;color:var(--text-muted)">' + (en ? "Trade copier: copy trades from account" : "Trade Copier: Trades kopieren von Konto") + '</label>' +
+      '<select data-acc="' + i + '" data-k="copyFrom" style="width:100%"><option value="">' + (en ? "— no copying —" : "— nicht kopieren —") + '</option>' + others.map((o) => '<option value="' + esc(o.id) + '"' + (r.copyFrom === o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>').join("") + '</select>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px"><div><label style="font-size:10px;color:var(--text-muted)">' + (en ? "Lot multiplier" : "Lot-Multiplikator") + '</label><select data-acc="' + i + '" data-k="copyMode" style="width:100%"><option value="auto"' + (r.copyMode !== "manual" ? ' selected' : '') + '>' + (en ? "Auto: % of account size" : "Auto: % der Kontogröße") + '</option><option value="manual"' + (r.copyMode === "manual" ? ' selected' : '') + '>' + (en ? "Manual %" : "Manuell %") + '</option></select></div>' +
+      inp(i, "copyPct", en ? "Manual % (100 = same lots)" : "Manuell % (100 = gleiche Lots)", r.copyPct) + '</div></div></div>';
+  };
+  document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:520px">' +
+    '<div class="modal-head-sticky"><h2 class="modal-title serif">' + (en ? "Accounts" : "Konten") + '</h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
+    '<div style="padding:16px 24px"><p class="hint" style="margin:0 0 10px">' + (en ? "Copied trades are created in the journal for accounts without their own MT5 sync. Multiplier auto = target account size ÷ source account size (starting balance if set, otherwise current balance)." : "Kopierte Trades werden im Journal für Konten angelegt, die keinen eigenen MT5-Sync haben. Auto-Multiplikator = Größe Zielkonto ÷ Größe Quellkonto (Startbalance, sonst aktueller Kontostand).") + '</p>' +
+    accDraft.map(block).join("") + (accDraft.length ? '' : '<p class="hint">' + (en ? "No accounts yet." : "Noch keine Konten.") + '</p>') +
+    '<div style="display:flex;gap:8px;margin-bottom:16px"><input id="accNew" placeholder="' + (en ? "New account (ID or name)" : "Neues Konto (ID oder Name)") + '" style="flex:1" /><button class="btn btn-outline" onclick="accAdd()">+</button></div>' +
+    '<div style="display:flex;gap:8px"><button class="btn btn-primary" style="flex:1;justify-content:center" onclick="saveAccounts()">' + t("btnSave") + '</button><button class="btn btn-outline" onclick="closeTradeDetail()">' + t("btnCancel") + '</button></div></div></div></div>';
+}
+function accCollect() {
+  document.querySelectorAll("[data-acc]").forEach((e) => {
+    const a = accDraft[+e.getAttribute("data-acc")], k = e.getAttribute("data-k");
+    if (!a) return;
+    if (k === "name") a.name = e.value; else if (k === "prop") a.r.prop = e.checked; else if (["size", "target", "daily", "max", "copyPct"].includes(k)) a.r[k] = Number(e.value) || 0; else a.r[k] = e.value;
+  });
+}
+function accDel(i) { accCollect(); accDraft[i].del = !accDraft[i].del; renderAccounts(); }
+function accAdd() {
+  accCollect();
+  const v = cleanText(document.getElementById("accNew").value).trim();
+  if (!v || v[0] === "~" || accDraft.some((a) => a.id === v)) return;
+  accDraft.push({ id: v, name: v, r: {}, del: false }); renderAccounts();
+}
+function saveAccounts() {
+  accCollect();
+  const gone = accDraft.filter((a) => a.del);
+  if (gone.length && !confirm((lang === "en" ? "Delete account(s) from the list: " : "Konto aus der Liste löschen: ") + gone.map((a) => a.name).join(", ") + "\n" + (lang === "en" ? "Trades stay in the journal." : "Trades bleiben im Journal."))) return;
+  accDraft.forEach((a) => {
+    if (a.del) { delete meta.accounts[a.id]; delete meta.accounts["~" + a.id]; touch("a:" + a.id); touch("a:~" + a.id); if (filterAccount === a.id) filterAccount = ""; return; }
+    const n = cleanText(a.name).trim() || a.id, r = a.r;
+    if (!r.copyFrom || r.copyFrom === a.id || accDraft.some((x) => x.id === r.copyFrom && x.del)) { r.copyFrom = ""; }
+    meta.accounts[a.id] = n; touch("a:" + a.id);
+    const keep = r.prop || r.size || r.target || r.daily || r.max || r.copyFrom;
+    meta.accounts["~" + a.id] = keep ? JSON.stringify({ prop: !!r.prop, size: r.size || 0, target: r.target || 0, daily: r.daily || 0, max: r.max || 0, copyFrom: r.copyFrom || "", copyMode: r.copyMode || "auto", copyPct: r.copyPct || 0 }) : "";
+    touch("a:~" + a.id);
+  });
+  applyCopies(); saveTradesLocalOnly(); saveMeta(); closeTradeDetail(); refreshView(); scheduleSync();
+}
+
+// ---------- Trade Copier ----------
+function sizeOf(id) {
+  const r = getRules(id), info = accountInfo.find((a) => String(a.login) === String(id));
+  return Number(r.size) || (info ? Number(info.balance) : 0) || 0;
+}
+function applyCopies() {
+  let changed = false; const now = Date.now(), r2 = (v) => Math.round(v * 100) / 100;
+  // verwaiste oder nicht mehr gewollte Kopien entfernen
+  trades.filter((x) => x.copyOf).forEach((x) => {
+    const src = trades.find((y) => y.id === x.copyOf), r = getRules(x.account);
+    if (!src || !r.copyFrom || String(r.copyFrom) !== String(src.account)) { meta.deleted[x.id] = now; trades = trades.filter((y) => y.id !== x.id); changed = true; }
+  });
+  accountIds().forEach((tid) => {
+    const r = getRules(tid);
+    if (!r.copyFrom || r.copyFrom === tid) return;
+    const f = r.copyMode === "manual" ? (Number(r.copyPct) || 0) / 100 : (sizeOf(r.copyFrom) > 0 ? sizeOf(tid) / sizeOf(r.copyFrom) : 0);
+    if (!(f > 0)) return;
+    trades.filter((x) => String(x.account || "") === String(r.copyFrom) && !x.copyOf).forEach((src) => {
+      const id = "cp-" + tid + "-" + src.id;
+      if (id in meta.deleted) return;
+      const key = f.toFixed(6) + "|" + src.pnl + "|" + (src.commission || "") + "|" + (src.positionSize || "");
+      const ex = trades.find((x) => x.id === id);
+      if (ex ? (ex.copyKey === key || ex.u !== ex.copyU) : trades.some((x) => !x.copyOf && String(x.account || "") === tid && x.date === src.date && x.symbol === src.symbol && x.direction === src.direction && (x.entryTime || "") === (src.entryTime || ""))) return;
+      const sc = (v) => (v === "" || v == null || isNaN(Number(v))) ? v : r2(Number(v) * f);
+      const cp = Object.assign({}, src, { id: id, account: tid, copyOf: src.id, copyKey: key, copyU: now, u: now,
+        pnl: r2(src.pnl * f), positionSize: sc(src.positionSize), riskAmount: sc(src.riskAmount), commission: sc(src.commission), mfe: sc(src.mfe), mae: sc(src.mae) });
+      trades = ex ? trades.map((x) => (x.id === id ? cp : x)) : trades.concat([cp]);
+      changed = true;
+    });
+  });
+  return changed;
+}
+
+// ---------- KI-Analyse ----------
+const AI_KEY = "ledger:aiKey", AI_MODEL = "ledger:aiModel";
+function aiSummary() {
+  const L = getFilteredTrades(), st = computeStats(L), by = (fn) => computeBreakdownBy(L, fn).map((r) => ({ name: r.key, trades: r.count, pnl: Math.round(r.pnl), winRate: Math.round(r.wins / r.count * 100) }));
+  const wd = by((x) => currentWeekdayNames()[new Date(x.date + "T00:00:00").getDay()]);
+  const rv = (k) => L.map((x) => parseRValue(x[k])).filter(isFinite), avg = (a) => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(2) : null;
+  return JSON.stringify({ trades: L.length, stats: { winRate: +st.winRate.toFixed(1), totalPnl: Math.round(st.totalPnl), profitFactor: isFinite(st.profitFactor) ? +st.profitFactor.toFixed(2) : null, avgR: isFinite(st.avgR) ? +st.avgR.toFixed(2) : null, expectancy: isFinite(st.expectancy) ? +st.expectancy.toFixed(2) : null, maxDrawdown: Math.round(st.maxDrawdown), planAdherence: isFinite(st.planAdherence) ? Math.round(st.planAdherence) : null, maxLossStreak: st.maxLossStreak },
+    avgMAE_R: avg(rv("maeR")), avgMFE_R: avg(rv("mfeR")), avgPartialAtR: avg([].concat(...L.map((x) => (String(x.partialRR || "").match(/-?\d+(?:\.\d+)?(?=R)/g) || []).map(Number)))),
+    byTiming: by((x) => x.timing || "-"), byWeekday: wd, byEntryModel: by((x) => x.entryModel || "-"), byTradeType: by((x) => x.tradeType || "-"), byPsychology: by((x) => (x.psychology || []).join(" | ") || "-"), byMistake: computeMistakeBreakdown(L).map((m) => ({ name: m.key, count: m.count, pnl: Math.round(m.pnl) })),
+    byAccount: by((x) => accountName(x.account || "")), last60: getSortedForTable(L).slice(0, 60).map((x) => ({ d: x.date, t: x.entryTime, s: x.symbol, dir: x.direction, pnl: x.pnl, rr: resolveRRActual(x), partialRR: x.partialRR, mae: x.maeR, mfe: x.mfeR, timing: x.timing, model: x.entryModel, psych: (x.psychology || []).join("/"), mistakes: (x.mistakes || []).join("/"), notes: (x.notes || "").slice(0, 120) })) });
+}
+function openAI() {
+  const en = lang === "en", key = localStorage.getItem(AI_KEY) || "", model = localStorage.getItem(AI_MODEL) || "claude-sonnet-5-5";
+  document.getElementById("modalRoot").innerHTML = '<div class="overlay" onclick="closeTradeDetail()"></div><div class="modal-center-wrap"><div class="modal-center" style="max-width:560px">' +
+    '<div class="modal-head-sticky"><h2 class="modal-title serif">' + (en ? "AI analysis" : "KI-Analyse") + '</h2><button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
+    '<div style="padding:16px 24px"><p class="hint" style="margin:0 0 10px">' + (en ? "Sends your current filtered statistics and the last 60 trades to the Anthropic API with your own key. The key stays only in this browser (not synced). Each analysis costs a few cents." : "Sendet deine aktuell gefilterten Statistiken und die letzten 60 Trades mit deinem eigenen API-Key an die Anthropic-API. Der Key bleibt nur in diesem Browser (wird nicht gesynct). Jede Analyse kostet wenige Cent.") + '</p>' +
+    '<div class="field"><label>Anthropic API Key</label><input type="password" id="aiKey" value="' + esc(key) + '" placeholder="sk-ant-..." /></div>' +
+    '<div class="field"><label>Modell</label><input id="aiModel" value="' + esc(model) + '" /></div>' +
+    '<div class="field"><label>' + (en ? "Question (optional)" : "Frage (optional)") + '</label><textarea id="aiQ" rows="2" placeholder="' + (en ? "e.g. When should I stop trading? Which setups should I drop?" : "z.B. Wann sollte ich aufhören zu traden? Welche Setups streichen?") + '"></textarea></div>' +
+    '<button class="btn btn-primary" id="aiGo" style="width:100%;justify-content:center" onclick="runAI()">' + (en ? "Analyze" : "Analysieren") + '</button>' +
+    '<div id="aiOut" style="margin-top:14px;font-size:13px;color:var(--text-secondary);white-space:pre-wrap;line-height:1.55"></div></div></div></div>';
+}
+async function runAI() {
+  const key = document.getElementById("aiKey").value.trim(), model = document.getElementById("aiModel").value.trim(), q = document.getElementById("aiQ").value.trim(), out = document.getElementById("aiOut"), en = lang === "en";
+  if (!key) { out.textContent = en ? "Please enter an API key." : "Bitte API-Key eintragen."; return; }
+  try { localStorage.setItem(AI_KEY, key); localStorage.setItem(AI_MODEL, model); } catch (e) {}
+  if (!getFilteredTrades().length) { out.textContent = en ? "No trades in the current filter." : "Keine Trades im aktuellen Filter."; return; }
+  const btn = document.getElementById("aiGo"); btn.disabled = true; out.textContent = en ? "Analyzing…" : "Analysiere…";
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({ model: model, max_tokens: 1500, system: (en ? "You are a trading performance coach. Analyze the trader's journal data. Be concrete, use the numbers, name the 3 biggest leaks and the 3 strongest edges, and give specific rules to follow. Answer in English, concise." : "Du bist ein Trading-Performance-Coach. Analysiere die Journal-Daten des Traders. Sei konkret, nutze die Zahlen, nenne die 3 größten Schwachstellen und die 3 stärksten Stärken und gib konkrete Regeln. Antworte auf Deutsch, knapp. MAE = Minus im Trade, MFE = Höchstgewinn im Trade, in R."), messages: [{ role: "user", content: (q ? q + "\n\n" : "") + aiSummary() }] }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error((data.error && data.error.message) || ("HTTP " + res.status));
+    out.textContent = (data.content || []).map((c) => c.text || "").join("");
+  } catch (e) { out.textContent = (en ? "Error: " : "Fehler: ") + e.message; }
+  btn.disabled = false;
+}
+
 // ---------- Englisch für alle später ergänzten Texte ----------
 const EN = {
   "Neutral (Standard)": "Neutral (default)", "Allgemeine Vorlage: Trend, Breakout, Pullback, Sessions Asia/London/New York.": "General template: trend, breakout, pullback, Asia/London/New York sessions.",
@@ -2813,7 +3034,8 @@ const EN = {
   "Vorschau: so sieht „Neuer Trade“ aus": "Preview: how “New Trade” will look", "Vorlage laden": "Load template", "Konten (MT5)": "Accounts (MT5)", "Kontostand": "Balance",
   "Einzahlungen": "Deposits", "Ergebnis": "Result", "Zu viele Zeilen:": "Too many lines:", "Eigene Felder": "Custom fields", "Ungültige Zeile bei den Timing-Fenstern:": "Invalid line in the timing windows:",
   "Ja": "Yes", "Teilweise": "Partially", "Nein": "No", "Verbindung OK!": "Connection OK!", "Bitte zuerst Token eingeben": "Please enter the token first", "Datei konnte nicht gelesen werden.": "File could not be read.",
-  "Bester Trade": "Best trade",
+  "Bester Trade": "Best trade", "Konten": "Accounts", "Hauptseite": "Main page", "KI": "AI", "Trade Log": "Trade log",
+  "Konten verwalten": "Manage accounts", "Hauptseite anpassen": "Main page layout", "MT5-Felder neu laden": "Reload MT5 fields",
 };
 const EN_RE = [
   [/^Name für Konto (.*)$/, "Name for account $1"], [/^(\d+) von maximal (\d+) Zeilen$/, "$1 of max. $2 lines"], [/^(\d+) Trades$/, "$1 trades"],
@@ -2851,6 +3073,7 @@ const xobs = new MutationObserver((muts) => {
 xobs.observe(document.body, { childList: true, subtree: true, characterData: true });
 
 ensureSettings();
+applyCopies();
 renderHeader();
 renderFilterBar();
 renderContent();
