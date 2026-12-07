@@ -2979,7 +2979,7 @@ function aiSummary() {
     byAccount: by((x) => accountName(x.account || "")), last60: getSortedForTable(L).slice(0, 60).map((x) => ({ d: x.date, t: x.entryTime, s: x.symbol, dir: x.direction, pnl: x.pnl, rr: resolveRRActual(x), partialRR: x.partialRR, mae: x.maeR, mfe: x.mfeR, timing: x.timing, model: x.entryModel, psych: (x.psychology || []).join("/"), mistakes: (x.mistakes || []).join("/"), notes: (x.notes || "").slice(0, 120) })) });
 }
 const AI_PROVIDERS = {
-  gemini: { name: "Google Gemini (gratis)", model: "gemini-2.5-flash", key: true, hint: "aistudio.google.com → Get API key" },
+  gemini: { name: "Google Gemini (gratis)", model: "gemini-3.5-flash-lite", key: true, hint: "aistudio.google.com → Get API key" },
   groq: { name: "Groq (gratis)", model: "llama-3.3-70b-versatile", key: true, hint: "console.groq.com → API Keys" },
   openrouter: { name: "OpenRouter (gratis-Modelle)", model: "meta-llama/llama-3.3-70b-instruct:free", key: true, hint: "openrouter.ai → Keys" },
   ollama: { name: "Ollama (lokal, gratis)", model: "llama3.1", key: false, hint: "ollama.com, Start mit OLLAMA_ORIGINS=* ollama serve" },
@@ -3005,7 +3005,8 @@ function aiSwitch(prov, init) {
   try { localStorage.setItem("ledger:aiProv", prov); } catch (e) {}
   const P = AI_PROVIDERS[prov];
   document.getElementById("aiKey").value = aiGet(prov, "key");
-  document.getElementById("aiModel").value = aiGet(prov, "model") || P.model;
+  const stored = aiGet(prov, "model");
+  document.getElementById("aiModel").value = stored && stored !== "gemini-2.5-flash" ? stored : P.model;
   document.getElementById("aiKeyWrap").style.display = P.key ? "" : "none";
   document.getElementById("aiHint").textContent = "(" + P.hint + ")";
 }
