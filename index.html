@@ -1206,13 +1206,21 @@ function computeBreakdownBy(list, keyFn) {
   return Object.values(map);
 }
 
+function plannedRRNum(tr) {
+  const m = String(tr.rrPlanned || "").replace(",", ".").match(/(?:\d+(?:\.\d+)?\s*:\s*)?(\d+(?:\.\d+)?)\s*R?\s*$/i);
+  return m ? parseFloat(m[1]) : 0;
+}
 function tpPnl(tr) {
-  const e = +tr.entryPrice, tp = +(tr.origTp || tr.tpPrice), sl = +tr.slPrice, x = +tr.exitPrice, risk = Number(tr.riskAmount), dir = tr.direction === "short" ? -1 : 1;
-  if (!e || !tp || (tp - e) * dir <= 0) return null;
-  let v = 0;
-  if (risk > 0 && sl && Math.abs(e - sl) > 0) v = risk / Math.abs(e - sl);
-  else if (x && (x - e) * dir > 0 && Number(tr.pnl) > 0) v = Number(tr.pnl) / Math.abs(x - e);
-  return v > 0 ? v * (tp - e) * dir : null;
+  // Geplantes RR x Risiko (Risikobetrag, sonst aus tatsächlichem RR abgeleitet)
+  let rr = plannedRRNum(tr);
+  if (!(rr > 0)) {
+    const e = +tr.entryPrice, tp = +(tr.origTp || tr.tpPrice), sl = +tr.slPrice, dir = tr.direction === "short" ? -1 : 1;
+    if (e && tp && sl && (tp - e) * dir > 0 && Math.abs(e - sl) > 0) rr = Math.abs(tp - e) / Math.abs(e - sl);
+  }
+  if (!(rr > 0)) return null;
+  let risk = Number(tr.riskAmount);
+  if (!(risk > 0)) { const ra = parseFloat(String(tr.rrActual || "").replace(",", ".")); if (ra > 0 && Number(tr.pnl) > 0) risk = Number(tr.pnl) / ra; }
+  return risk > 0 ? risk * rr : null;
 }
 function tpLine(list) {
   let actual = 0, atTp = 0, n = 0;
