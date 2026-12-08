@@ -587,7 +587,7 @@ async function syncPull() {
   }
 }
 function accountName(id) { return id ? (meta.accounts[id] || id) : "Manuell"; }
-function accountIds() { return Array.from(new Set(trades.map((tr) => tr.account || "").concat(Object.keys(meta.accounts)).concat(accountInfo.map((a) => String(a.login))))).filter((a) => a && a[0] !== "~").sort(); }
+function accountIds() { return Array.from(new Set(trades.map((tr) => tr.account || "").concat(Object.keys(meta.accounts)).concat(accountInfo.map((a) => String(a.login))))).filter((a) => a && a[0] !== "~" && a[0] !== "!" && !meta.accounts["!" + a]).sort(); }
 function renameAccount() {
   if (!filterAccount || filterAccount === "-") { alert("Zuerst im Filter ein Konto auswählen."); return; }
   const n = prompt("Name für Konto " + filterAccount, meta.accounts[filterAccount] || "");
@@ -600,6 +600,7 @@ function addAccount() {
   if (id === null || !id.trim()) return;
   const key = id.trim();
   if (key[0] === "~") { alert(lang === "en" ? "Invalid ID" : "Ungültige ID"); return; }
+  if (meta.accounts["!" + key]) { delete meta.accounts["!" + key]; touch("a:!" + key); }
   if (!meta.accounts[key]) meta.accounts[key] = key;
   const label = prompt(lang === "en" ? "Display name (optional)" : "Anzeigename (optional)", meta.accounts[key] || key);
   if (label !== null && label.trim()) meta.accounts[key] = label.trim();
@@ -613,8 +614,10 @@ function removeAccount(id) {
   if (!confirm((lang === "en" ? "Remove account name/rules for " : "Konto-Name/Regeln entfernen für ") + accountName(id) + "?\n" + (lang === "en" ? "Trades stay in the journal." : "Trades bleiben im Journal."))) return;
   delete meta.accounts[id];
   delete meta.accounts["~" + id];
+  meta.accounts["!" + id] = "1";
   touch("a:" + id);
   touch("a:~" + id);
+  touch("a:!" + id);
   if (filterAccount === id) filterAccount = "";
   refreshView();
 }
@@ -1013,7 +1016,7 @@ function emptyTrade() {
     entryPrice: "", exitPrice: "", positionSize: "", riskAmount: "", commission: "", grade: "",
     rrPlanned: "", rrActual: "", pnl: "",
     planFollowed: "", mistakes: [],
-    confluences: [], psychology: [], psychologyNotes: "", chartUrl: "", notes: "", slPrice: "", tpPrice: "", closeTime: "", durationSec: "", partials: "", riskPct: "", partialRR: "", mfe: "", mae: "", mfeR: "", maeR: "",
+    confluences: [], psychology: [], psychologyNotes: "", chartUrl: "", notes: "", slPrice: "", tpPrice: "", origTp: "", closeTime: "", durationSec: "", partials: "", riskPct: "", partialRR: "", mfe: "", mae: "", mfeR: "", maeR: "",
   };
 }
 function parseRValue(v) {
@@ -1203,6 +1206,25 @@ function computeBreakdownBy(list, keyFn) {
   return Object.values(map);
 }
 
+function tpPnl(tr) {
+  const e = +tr.entryPrice, tp = +(tr.origTp || tr.tpPrice), sl = +tr.slPrice, x = +tr.exitPrice, risk = Number(tr.riskAmount), dir = tr.direction === "short" ? -1 : 1;
+  if (!e || !tp || (tp - e) * dir <= 0) return null;
+  let v = 0;
+  if (risk > 0 && sl && Math.abs(e - sl) > 0) v = risk / Math.abs(e - sl);
+  else if (x && (x - e) * dir > 0 && Number(tr.pnl) > 0) v = Number(tr.pnl) / Math.abs(x - e);
+  return v > 0 ? v * (tp - e) * dir : null;
+}
+function tpLine(list) {
+  let actual = 0, atTp = 0, n = 0;
+  list.forEach((tr) => {
+    const p = Number(tr.pnl) || 0, h = tpPnl(tr);
+    actual += p; atTp += (h !== null && p > 0 && h > p) ? h : p; if (h !== null) n++;
+  });
+  const miss = atTp - actual;
+  if (!(miss > 0.005)) return list.length && !n ? '<div class="hint" style="margin:-4px 0 8px">' + (lang === "en" ? "No TP data for these trades" : "Keine TP-Daten für diese Trades") + '</div>' : "";
+  return '<div style="margin:-4px 0 10px;font-size:12px;color:var(--amber,#fbbf24)">' + (lang === "en" ? "At original TP: " : "Bei Original-TP: ") + '<span class="mono">' + fmtMoney(atTp) + '</span> <span class="mono tone-pos">(+' + fmtMoney(miss).replace(/^\+/, "") + (lang === "en" ? " missed)" : " verpasst)") + '</span></div>';
+}
+function isEarlyClose(k) { return k === "Zu früh geschlossen" || k === "Closed too early"; }
 function computeMistakeBreakdown(list) {
   const map = {};
   list.forEach((t) => {
@@ -1267,7 +1289,7 @@ function renderFilterBar() {
   const symbols = Array.from(new Set(trades.map((tr) => tr.symbol).filter(Boolean))).sort();
   el.innerHTML =
     '<div class="filter-bar" id="filterBarInner">' +
-      '<div class="filter-group"><label>Konto</label><select id="fAccount" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="-">Manuell</option>' +
+      '<div class="filter-group"><label>Konto</label><select id="fAccount" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option>' + (trades.some((x) => !x.account) || filterAccount === "-" ? '<option value="-">Manuell</option>' : '') + '' +
         accountIds().map((a) => '<option value="' + esc(a) + '">' + esc(accountName(a)) + (isPropAccount(a) ? " · PROP" : "") + '</option>').join("") + '</select> ' +
         '</div>' +
       '<div class="filter-group"><label>Status</label><select id="fOpen" onchange="onFilterChange()"><option value="">' + t("fAlle") + '</option><option value="1">' + (lang === "en" ? "Incomplete" : "Unvollständig") + '</option></select></div>' +
@@ -1410,7 +1432,7 @@ function renderContent() {
     timingBreakdown.map((s) => breakdownRow(s, false, maxAbsOf(timingBreakdown))).join("") + '</div>';
   html += '<div class="card"><div class="card-title serif">' + t("mistakesTitle") + '</div>' +
     (mistakeBreakdown.length === 0 ? '<p style="font-size:12px;color:var(--text-faint)">' + t("noMistakes") + '</p>' :
-      mistakeBreakdown.map((s) => breakdownRow(s, true, maxAbsOf(mistakeBreakdown))).join("")) + '</div>';
+      mistakeBreakdown.map((s) => breakdownRow(s, true, maxAbsOf(mistakeBreakdown)) + (isEarlyClose(s.key) ? tpLine(filtered.filter((x) => (x.mistakes || []).includes(s.key))) : "")).join("")) + '</div>';
   html += '</div>';
 
   html += '<div class="grid-3">';
@@ -2122,6 +2144,7 @@ function buildTradeFormHTML() {
       '<div class="field-row field-row-2">' +
         '<div class="field"><label>Stop Loss</label><input class="mono" type="number" step="any" value="' + esc(f.slPrice) + '" oninput="fUpdate(\'slPrice\', this.value)" /></div>' +
         '<div class="field"><label>Take Profit</label><input class="mono" type="number" step="any" value="' + esc(f.tpPrice) + '" oninput="fUpdate(\'tpPrice\', this.value)" /></div>' +
+        '<div class="field"><label>' + (lang === "en" ? "Original TP (own entry)" : "Original-TP (selbst eintragen)") + '</label><input class="mono" type="number" step="any" value="' + esc(f.origTp || "") + '" oninput="fUpdate(\'origTp\', this.value)" /></div>' +
       '</div>' +
       '<div class="field-row field-row-4">' +
         '<div class="field"><label>' + t("fieldRisk") + '</label><input class="mono" type="number" step="any" value="' + esc(f.riskAmount) + '" oninput="fUpdate(\'riskAmount\', this.value)" /></div>' +
@@ -2234,6 +2257,7 @@ function buildTradeDetailHTML(tr) {
   html += detailRow("MAE", tr.mae === "" || tr.mae == null ? "" : "-" + fmtMoney(tr.mae).replace("$", "$") + (tr.maeR ? " (" + tr.maeR + ")" : ""));
   html += detailRow("Stop Loss", tr.slPrice);
   html += detailRow("Take Profit", tr.tpPrice);
+  html += detailRow(lang === "en" ? "Original TP" : "Original-TP", tr.origTp);
   html += detailRow(lang === "en" ? "Risk %" : "Risiko %", tr.riskPct === "" || tr.riskPct == null ? "" : Number(tr.riskPct).toFixed(2) + "%");
   html += detailRow(t("detailEntry"), tr.entryPrice);
   html += detailRow(t("detailExit"), tr.exitPrice);
@@ -2424,7 +2448,7 @@ function csvEscape(v) {
   return s;
 }
 function handleExportCsv() {
-  const cols = ["account","commission","grade","closeTime","durationSec","partials","slPrice","tpPrice","riskPct","date","timing","symbol","direction","tradeType","entryModel","dailyCyclePlanned","dailyCycleActual",
+  const cols = ["account","commission","grade","closeTime","durationSec","partials","slPrice","tpPrice","origTp","riskPct","date","timing","symbol","direction","tradeType","entryModel","dailyCyclePlanned","dailyCycleActual",
     "entryPrice","exitPrice","positionSize","riskAmount","rrPlanned","rrActual","partialRR","mfe","mae","pnl","planFollowed",
     "mistakes","confluences","psychology","psychologyNotes","chartUrl","notes"];
   const rows = [cols.join(",")];
@@ -2725,7 +2749,7 @@ function psychHTML() {
   const costly = rows.filter((r) => EMOTION_TONE[r.key] === "neg" && r.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 3);
   const bestRow = rows.find((r) => r.pnl > 0);
   return '<div class="card" data-sec="psych" style="margin-bottom:24px"><div class="card-title serif">Auswertung: ' + esc(t("fieldPsych")) + '</div>' +
-    rows.map((s) => breakdownRow(s, false, maxAbsOf(rows))).join("") +
+    rows.map((s) => breakdownRow(s, false, maxAbsOf(rows)) + (["Zweifel", "Angst", "Doubt", "Fear"].includes(s.key) ? tpLine(getFilteredTrades().filter((x) => (x.psychology || []).includes(s.key))) : "")).join("") +
     '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary)">' +
     costly.map((r) => '<div style="color:var(--rose)">' + esc(r.key) + ' kostet dich ' + fmtMoney(-r.pnl) + ' (' + r.count + ' Trades)</div>').join("") +
     (bestRow ? '<div style="color:var(--emerald)">Bestes Gefühl: ' + esc(bestRow.key) + ' (' + fmtMoney(bestRow.pnl) + ')</div>' : '') + '</div></div>';
@@ -2924,10 +2948,11 @@ function saveAccounts() {
   const gone = accDraft.filter((a) => a.del);
   if (gone.length && !confirm((lang === "en" ? "Delete account(s) from the list: " : "Konto aus der Liste löschen: ") + gone.map((a) => a.name).join(", ") + "\n" + (lang === "en" ? "Trades stay in the journal." : "Trades bleiben im Journal."))) return;
   accDraft.forEach((a) => {
-    if (a.del) { delete meta.accounts[a.id]; delete meta.accounts["~" + a.id]; touch("a:" + a.id); touch("a:~" + a.id); if (filterAccount === a.id) filterAccount = ""; return; }
+    if (a.del) { delete meta.accounts[a.id]; delete meta.accounts["~" + a.id]; meta.accounts["!" + a.id] = "1"; touch("a:" + a.id); touch("a:~" + a.id); touch("a:!" + a.id); if (filterAccount === a.id) filterAccount = ""; return; }
     const n = cleanText(a.name).trim() || a.id, r = a.r;
     if (!r.copyFrom || r.copyFrom === a.id || accDraft.some((x) => x.id === r.copyFrom && x.del)) { r.copyFrom = ""; }
     meta.accounts[a.id] = n; touch("a:" + a.id);
+    if (meta.accounts["!" + a.id]) { delete meta.accounts["!" + a.id]; touch("a:!" + a.id); }
     const keep = r.prop || r.size || r.target || r.daily || r.max || r.copyFrom;
     meta.accounts["~" + a.id] = keep ? JSON.stringify({ prop: !!r.prop, size: r.size || 0, target: r.target || 0, daily: r.daily || 0, max: r.max || 0, copyFrom: r.copyFrom || "", copyMode: r.copyMode || "auto", copyPct: r.copyPct || 0 }) : "";
     touch("a:~" + a.id);
