@@ -768,6 +768,7 @@ function openSettings() {
     }).join("") +
     '<div class="field">' + headingInput("grade") + headingInput("plan") + '</div>' +
     '<div class="field"><label>Angezeigte Felder</label>' + HIDEABLE.map((h) => '<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)"><input type="checkbox" style="width:auto" id="show_' + h[0] + '"' + (lines(cfg("hidden")).includes(h[0]) ? '' : ' checked') + ' /><span id="showlbl_' + h[0] + '">' + esc(showLabel(h)) + '</span></label>').join("") + '</div>' +
+    '<div class="field"><label>' + (lang === "en" ? "Break-even range (± amount, net of commission)" : "Break-even Bereich (± Betrag, netto nach Kommission)") + '</label><input id="set_beAmount" type="number" min="0" step="any" placeholder="0" value="' + esc((settings && settings.beAmount) || "") + '" style="max-width:160px" /><div class="hint">' + (lang === "en" ? "Trades with a result inside ± this amount count as break-even (neither win nor loss). 0 = only exactly 0." : "Trades mit Ergebnis innerhalb ± diesem Betrag zählen als Break-even (weder Gewinn noch Verlust). 0 = nur genau 0.") + '</div></div>' +
     '<label style="display:flex;gap:8px;font-size:12px"><input type="checkbox" id="set_recalc" /> Timing aller MT5-Trades neu berechnen (überschreibt von Hand geänderte)</label>' +
     '<div style="margin:16px 0;padding:12px;border:1px solid var(--border);border-radius:8px">' +
       '<div class="stat-label" style="margin-bottom:8px">Konten &amp; Einführung</div>' +
@@ -796,6 +797,7 @@ function readSettingsForm() {
   });
   next.symbol = next.symbol.toUpperCase();
   next.homeHidden = cleanText(cfg("homeHidden")).trim();
+  next.beAmount = String(document.getElementById("set_beAmount").value || "").trim();
   next.hidden = HIDEABLE.filter((h) => !document.getElementById("show_" + h[0]).checked).map((h) => h[0]).join("\n");
   return next;
 }
@@ -1146,11 +1148,22 @@ function getFilteredTrades() {
   });
 }
 
+function beAmt() { return Math.abs(parseFloat(String((settings && settings.beAmount) || "").replace(",", "."))) || 0; }
+function tradeNet(tr) { return (Number(tr.pnl) || 0) - (Number(tr.commission) || 0); }
+// 1 = Gewinn, -1 = Verlust, 0 = Break-even (Netto innerhalb +/- Schwelle; ohne Schwelle nur exakt 0)
+function tradeClass(tr) {
+  const b = beAmt();
+  if (b > 0) { const n = tradeNet(tr); return Math.abs(n) <= b ? 0 : (n > 0 ? 1 : -1); }
+  const p = Number(tr.pnl) || 0; return p > 0 ? 1 : (p < 0 ? -1 : 0);
+}
+function isWinT(tr) { return tradeClass(tr) > 0; }
+function isLossT(tr) { return tradeClass(tr) < 0; }
+function isBET(tr) { return tradeClass(tr) === 0; }
 function computeStats(list) {
   const n = list.length;
   if (n === 0) return { winRate: NaN, totalPnl: 0, profitFactor: NaN, avgWin: 0, avgLoss: 0, avgR: NaN, streak: 0, expectancy: NaN, maxDrawdown: 0, planAdherence: NaN, maxWinStreak: 0, maxLossStreak: 0, journalScore: NaN };
-  const wins = list.filter((t) => t.pnl > 0);
-  const losses = list.filter((t) => t.pnl < 0);
+  const wins = list.filter(isWinT);
+  const losses = list.filter(isLossT);
   const totalPnl = list.reduce((s, t) => s + t.pnl, 0);
   const grossWin = wins.reduce((s, t) => s + t.pnl, 0);
   const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
@@ -1167,7 +1180,7 @@ function computeStats(list) {
   const chron = [...list].sort((a, b) => (a.date < b.date ? -1 : 1));
   let streak = 0;
   for (let i = chron.length - 1; i >= 0; i--) {
-    const isWin = chron[i].pnl > 0;
+    const isWin = isWinT(chron[i]);
     if (i === chron.length - 1) streak = isWin ? 1 : -1;
     else { const prevWin = streak > 0; if (isWin === prevWin) streak += isWin ? 1 : -1; else break; }
   }
@@ -1176,8 +1189,8 @@ function computeStats(list) {
 
   let maxWinStreak = 0, maxLossStreak = 0, curW = 0, curL = 0;
   chron.forEach((t) => {
-    if (t.pnl > 0) { curW++; curL = 0; maxWinStreak = Math.max(maxWinStreak, curW); }
-    else if (t.pnl < 0) { curL++; curW = 0; maxLossStreak = Math.max(maxLossStreak, curL); }
+    if (isWinT(t)) { curW++; curL = 0; maxWinStreak = Math.max(maxWinStreak, curW); }
+    else if (isLossT(t)) { curL++; curW = 0; maxLossStreak = Math.max(maxLossStreak, curL); }
     else { curW = 0; curL = 0; }
   });
 
@@ -1200,7 +1213,7 @@ function computeBreakdownBy(list, keyFn) {
   list.forEach((t) => {
     String(keyFn(t)).split(" | ").forEach((key) => {
       if (!map[key]) map[key] = { key, count: 0, pnl: 0, wins: 0 };
-      map[key].count += 1; map[key].pnl += t.pnl; if (t.pnl > 0) map[key].wins += 1;
+      map[key].count += 1; map[key].pnl += t.pnl; if (isWinT(t)) map[key].wins += 1;
     });
   });
   return Object.values(map);
@@ -1369,7 +1382,7 @@ function renderContent() {
   filtered.forEach((tr) => {
     const wd = new Date(tr.date + "T00:00:00").getDay();
     if (!weekdayMap[wd]) weekdayMap[wd] = { key: currentWeekdayNames()[wd], count: 0, pnl: 0, wins: 0 };
-    weekdayMap[wd].count++; weekdayMap[wd].pnl += tr.pnl; if (tr.pnl > 0) weekdayMap[wd].wins++;
+    weekdayMap[wd].count++; weekdayMap[wd].pnl += tr.pnl; if (isWinT(tr)) weekdayMap[wd].wins++;
   });
   const weekdayBreakdown = WEEKDAY_ORDER.filter((wd) => weekdayMap[wd]).map((wd) => weekdayMap[wd]);
   const mistakeBreakdown = computeMistakeBreakdown(filtered);
@@ -1544,7 +1557,7 @@ function tradeRow(tr) {
     '<td class="truncate" style="color:var(--text-muted);font-size:12px" title="' + esc((tr.confluences||[]).join(", ")) + '">' + typeTag + (esc((tr.confluences||[]).join(", ")) || '<span style="color:#44403c">—</span>') + '</td>' +
     '<td class="mono" style="font-size:12px;font-weight:600">' + displayRRCell(tr) + '</td>' +
     '<td style="font-size:12px">' + emotionBadge(tr.psychology) + '</td>' +
-    '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span></td>' +
+    '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span>' + (beAmt() > 0 && isBET(tr) ? ' <span style="font-size:9px;padding:1px 5px;border:1px solid var(--border);border-radius:4px;color:var(--text-muted)">BE</span>' : '') + '</td>' +
     '<td><button class="chart-link" onclick="event.stopPropagation(); ' + (tr.chartUrl ? 'openChart' : 'editChartLink') + '(\'' + tr.id + '\')">' + (tr.chartUrl ? 'TradingView' : '+ Link') + '</button></td>' +
     '<td><div class="row-actions">' +
       (tr.chartUrl ? '<a class="icon-btn" href="' + esc(normalizeUrl(tr.chartUrl)) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="' + t("openChart") + '">' + icon("external", 13) + '</a>' : '') +
@@ -1762,8 +1775,8 @@ function renderLongShortChart(list) {
   const shorts = list.filter((tr) => tr.direction === "short");
   const longPnl = longs.reduce((s,tr) => s+tr.pnl, 0);
   const shortPnl = shorts.reduce((s,tr) => s+tr.pnl, 0);
-  const longWr = longs.length ? (longs.filter((tr) => tr.pnl > 0).length / longs.length) * 100 : 0;
-  const shortWr = shorts.length ? (shorts.filter((tr) => tr.pnl > 0).length / shorts.length) * 100 : 0;
+  const longWr = longs.length ? (longs.filter(isWinT).length / longs.length) * 100 : 0;
+  const shortWr = shorts.length ? (shorts.filter(isWinT).length / shorts.length) * 100 : 0;
   const maxAbs = Math.max(1, Math.abs(longPnl), Math.abs(shortPnl));
 
   const barRow = (label, count, pnl, wr, color) => {
@@ -1783,9 +1796,9 @@ function renderLongShortChart(list) {
 }
 
 function renderWinLossDonut(list) {
-  const wins = list.filter((tr) => tr.pnl > 0).length;
-  const losses = list.filter((tr) => tr.pnl < 0).length;
-  const be = list.filter((tr) => tr.pnl === 0).length;
+  const wins = list.filter(isWinT).length;
+  const losses = list.filter(isLossT).length;
+  const be = list.filter(isBET).length;
   const total = list.length;
   if (total === 0) return '<div style="padding:24px;text-align:center;color:var(--text-faint);font-size:12px">' + t("noData") + '</div>';
 
@@ -2614,7 +2627,7 @@ function ensureSettings() {
   return true;
 }
 function applyPreset(id) {
-  settings = Object.assign({}, PRESETS.find((p) => p[0] === id)[3], { homeHidden: cfg("homeHidden") });
+  settings = Object.assign({}, PRESETS.find((p) => p[0] === id)[3], { homeHidden: cfg("homeHidden"), beAmount: (settings && settings.beAmount) || "" });
   storeSettings(); applySettings();
   try { localStorage.setItem("ledger:welcomed", "1"); } catch (e) {}
   touch("settings"); closeTradeDetail(); refreshView();
@@ -2891,7 +2904,7 @@ function wdTrades() {
 function setWdRange(v) { wdRange = v; try { localStorage.setItem("ledger:wdRange", v); } catch (e) {} renderContent(); }
 function weekdayCardHTML() {
   const list = wdTrades(), map = {};
-  list.forEach((tr) => { const wd = new Date(tr.date + "T00:00:00").getDay(); (map[wd] = map[wd] || { key: currentWeekdayNames()[wd], count: 0, pnl: 0, wins: 0, wd: wd }); map[wd].count++; map[wd].pnl += tr.pnl; if (tr.pnl > 0) map[wd].wins++; });
+  list.forEach((tr) => { const wd = new Date(tr.date + "T00:00:00").getDay(); (map[wd] = map[wd] || { key: currentWeekdayNames()[wd], count: 0, pnl: 0, wins: 0, wd: wd }); map[wd].count++; map[wd].pnl += tr.pnl; if (isWinT(tr)) map[wd].wins++; });
   const rows = WEEKDAY_ORDER.filter((wd) => map[wd]).map((wd) => map[wd]), mx = maxAbsOf(rows);
   return '<div class="card-title serif" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>' + t("weekdayTitle") + '</span>' +
     '<select onchange="setWdRange(this.value)" style="font-size:11px;padding:4px 8px">' + WD_RANGES.map((r) => '<option value="' + r[0] + '"' + (r[0] === wdRange ? ' selected' : '') + '>' + (lang === "en" ? r[2] : r[1]) + '</option>').join("") + '</select></div>' +
