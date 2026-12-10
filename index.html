@@ -1544,6 +1544,10 @@ function editChartLink(id) {
   saveTrades(); renderContent();
   if (url) openChart(id); else closeChart();
 }
+function resBadge(tr) {
+  const c = tradeClass(tr), col = c > 0 ? "#34d399" : (c < 0 ? "#fb7185" : "#a8a29e"), txt = c > 0 ? (lang === "en" ? "WIN" : "WIN") : (c < 0 ? (lang === "en" ? "LOSS" : "LOSS") : "BE");
+  return '<span style="font-size:9px;font-weight:600;padding:1px 6px;border:1px solid ' + col + ';border-radius:4px;color:' + col + ';margin-left:6px;letter-spacing:.04em">' + txt + '</span>';
+}
 function tradeRow(tr) {
   const dirIcon = tr.direction === "long" ? icon("trendUp", 12) : icon("trendDown", 12);
   const dirClass = tr.direction === "long" ? "tone-pos" : "tone-neg";
@@ -1557,7 +1561,7 @@ function tradeRow(tr) {
     '<td class="truncate" style="color:var(--text-muted);font-size:12px" title="' + esc((tr.confluences||[]).join(", ")) + '">' + typeTag + (esc((tr.confluences||[]).join(", ")) || '<span style="color:#44403c">—</span>') + '</td>' +
     '<td class="mono" style="font-size:12px;font-weight:600">' + displayRRCell(tr) + '</td>' +
     '<td style="font-size:12px">' + emotionBadge(tr.psychology) + '</td>' +
-    '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span>' + (beAmt() > 0 && isBET(tr) ? ' <span style="font-size:9px;padding:1px 5px;border:1px solid var(--border);border-radius:4px;color:var(--text-muted)">BE</span>' : '') + '</td>' +
+    '<td class="mono" style="text-align:right;font-weight:600" ><span class="' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</span>' + ' ' + resBadge(tr) + '</td>' +
     '<td><button class="chart-link" onclick="event.stopPropagation(); ' + (tr.chartUrl ? 'openChart' : 'editChartLink') + '(\'' + tr.id + '\')">' + (tr.chartUrl ? 'TradingView' : '+ Link') + '</button></td>' +
     '<td><div class="row-actions">' +
       (tr.chartUrl ? '<a class="icon-btn" href="' + esc(normalizeUrl(tr.chartUrl)) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="' + t("openChart") + '">' + icon("external", 13) + '</a>' : '') +
@@ -2262,7 +2266,7 @@ function buildTradeDetailHTML(tr) {
       '<h2 class="modal-title serif">' + fmtDate(tr.date) + '</h2></div>' +
       '<button class="close-btn" onclick="closeTradeDetail()">' + icon("x", 18) + '</button></div>' +
     '<div style="padding:16px 24px">' +
-    '<div class="detail-pnl ' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + '</div>';
+    '<div class="detail-pnl ' + (tr.pnl >= 0 ? "tone-pos" : "tone-neg") + '">' + fmtMoney(tr.pnl) + resBadge(tr) + '</div>';
 
   html += detailRow(t("thDirection"), tr.direction === "long" ? t("long") : t("short"));
   html += detailRow(t("fieldTradeType"), tr.tradeType);
